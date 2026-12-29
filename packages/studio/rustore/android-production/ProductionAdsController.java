@@ -18,7 +18,6 @@ import com.yandex.mobile.ads.interstitial.InterstitialAd;
 import com.yandex.mobile.ads.interstitial.InterstitialAdEventListener;
 import com.yandex.mobile.ads.interstitial.InterstitialAdLoadListener;
 import com.yandex.mobile.ads.interstitial.InterstitialAdLoader;
-import java.util.Locale;
 
 /** Real ads only for a separately approved application-specific RSYA config. */
 final class ProductionAdsController {
@@ -40,7 +39,7 @@ final class ProductionAdsController {
         this.activity=activity;this.web=web;
         preferences=activity.getSharedPreferences("ludory_ad_privacy_v1",Activity.MODE_PRIVATE);
         allowed=preferences.getBoolean("allowed",false);
-        if(!preferences.contains("allowed"))openPrivacy(Locale.getDefault().getLanguage().equals("ru"));
+        // Optional ads default off. Only an explicit settings action opens the choice.
     }
     private void openPrivacy(boolean ru) {
         if(disposed||showing||choiceDialog!=null)return;
