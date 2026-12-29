@@ -237,12 +237,38 @@ async function readPortraitOverrides(filename, archive) {
   }
   return result;
 }
+
+export function demoActivity(source) {
+  // Git on Windows can materialize Java templates with CRLF. Normalize only
+  // this derived demo source before exact, uniqueness-checked anchor editing.
+  source=source.replace(/\r\n/g,'\n');
+  function replace(from,to) {
+    if(source.split(from).length!==2)throw new Error('RuStore demo native adapter template drift');
+    source=source.replace(from,to);
+  }
+  replace('    private WebView web;','    private WebView web;\n    private DemoAdsController demoAds;');
+  replace('        setContentView(web);\n        web.loadUrl(PAGE);',
+    '        setContentView(web);\n        demoAds=new DemoAdsController(this,web);\n        demoAds.setForeground(foreground);\n        web.loadUrl(PAGE);');
+  replace('if(allowedPage(Uri.parse(url))) signalLifecycle();','if(allowedPage(Uri.parse(url))) { signalLifecycle(); if(demoAds!=null)demoAds.attach(); }');
+  replace('if(web==w) {setContentView(new View(MainActivity.this));w.destroy();web=null;}',
+    'if(web==w) {if(demoAds!=null){demoAds.dispose();demoAds=null;}setContentView(new View(MainActivity.this));w.destroy();web=null;}');
+  replace('foreground=true;if(web!=null)','foreground=true;if(demoAds!=null)demoAds.setForeground(true);if(web!=null)');
+  replace('foreground=false;signalLifecycle();','foreground=false;if(demoAds!=null)demoAds.setForeground(false);signalLifecycle();');
+  replace('protected void onDestroy(){if(web!=null)','protected void onDestroy(){if(demoAds!=null){demoAds.dispose();demoAds=null;}if(web!=null)');
+  return source;
+}
+function demoManifest(source) {
+  return source.replace('xmlns:android="http://schemas.android.com/apk/res/android">','xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">\n  <uses-permission android:name="android.permission.INTERNET"/>\n  <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove"/>\n  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove"/>\n  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove"/>')
+    .replace('android:supportsRtl="true">','android:supportsRtl="true">\n    <meta-data android:name="com.yandex.mobile.ads.AUTOMATIC_SDK_INITIALIZATION" android:value="false"/>');
+}
 /** Read-only explicit preview or an independently generated local Android project.
  * The verified narrative candidate remains untouched; no external execution/publishing.
  */
 export async function exportRustoreCandidate(options={}) {
   const {archive:archivePath,receipt:receiptPath,applicationId,versionCode,versionName,
-    icon,apply=false,quality=92}=options;
+    icon,apply=false,quality=92,adsDemo=false}=options;
+  if(adsDemo===true&&!applicationId?.endsWith('.adsdemo'))throw new Error('Demo app ID must end with .adsdemo');
+  if(!adsDemo&&applicationId?.endsWith('.adsdemo'))throw new Error('Demo app ID is reserved');
   validateOptions({applicationId,versionCode,versionName});
   const output = outputPath(options.output,[archivePath,receiptPath].filter(Boolean));
   if (options.sourceDirectory) {
@@ -266,13 +292,14 @@ export async function exportRustoreCandidate(options={}) {
   }
   const portraits=await readPortraitOverrides(options.portraitManifest,archive);
   const portraitMap=Object.fromEntries([...portraits].map(([desktop,row])=>[path.basename(desktop),path.basename(row.portrait)]));
-  const js=deriveRuStoreBundle(archive.fileContents.get('src/main.js').toString('utf8'),portraitMap,journalNotes);
+  let js=deriveRuStoreBundle(archive.fileContents.get('src/main.js').toString('utf8'),portraitMap,journalNotes);
+  if(adsDemo)js=js.replace('import { installRuStoreNarrative }','import { installRuStoreNarrative, createNativeDemoAdProvider }').replace('authoredStory: story_exports }','authoredStory: story_exports, adProvider: createNativeDemoAdProvider(window) }');
   const upgrades=await sourceUpgrades({...options,archive,quality});
   const reused=await checkedReuse({...options,archive,upgrades,quality});
   if (icon!==undefined && (!archive.fileContents.has(icon) || !/\.(?:png|webp|jpe?g)$/.test(icon))) throw new Error('Approved icon asset absent from candidate');
   const report={schemaVersion:1,target:'rustore',status:'READY',output,sourceArchiveSha256:archive.sha256,projectId:manifest.id,
     applicationId,versionCode,versionName:versionName??manifest.version,sourceMemberCount:archive.files.length,
-    highQualityOriginals:upgrades.size,reusedHighQuality:reused.size,quality:upgrades.size?quality:null,ads:'NO_ADS',releaseReady:false,publicationAllowed:false,
+    highQualityOriginals:upgrades.size,reusedHighQuality:reused.size,quality:upgrades.size?quality:null,ads:adsDemo?'YANDEX_DEMO_ONLY':'NO_ADS',releaseReady:false,publicationAllowed:false,
     portraitOverrides:[...portraits].map(([desktop,row])=>({desktop,path:row.portrait,sourceSha256:row.sourceSha256,width:row.width,height:row.height,size:row.bytes.length,sha256:sha(row.bytes)})),
     journal:{notes:journalNotes.length,sourceSha256:journalSourceSha256},
     androidDeviceQa:'NOT_RUN',writes:[]};
@@ -309,14 +336,23 @@ export async function exportRustoreCandidate(options={}) {
   write(output,web+'src/rustore-media.mjs',fs.readFileSync(path.join(HERE,'rustore-media.mjs')),inventory);
   write(output,web+'src/rustore-runtime.mjs',fs.readFileSync(path.join(HERE,'rustore-runtime.mjs')),inventory);
   for(const name of ['settings.gradle','build.gradle','gradle.properties','app/src/main/java/org/ludory/rustore/MainActivity.java']) {
-    write(output,name,rootTemplate(name),inventory);
+    let contents=rootTemplate(name);
+    if(adsDemo&&name==='settings.gradle') contents=contents.replace('repositories { google(); mavenCentral() }', 'repositories { google(); mavenCentral(); maven { url = uri("https://ads.maven.yandex.net/"); content { includeGroup("com.yandex.android"); includeGroupAndSubgroups("com.yandex.ads") } } }');
+    if(adsDemo&&name.endsWith('MainActivity.java'))contents=demoActivity(contents);
+    write(output,name,contents,inventory);
   }
-  write(output,'app/build.gradle',rootTemplate('app/build.gradle')
-    .replace('@APPLICATION_ID@',applicationId).replace('@VERSION_CODE@',String(versionCode)).replace('@VERSION_NAME@',report.versionName),inventory);
+  const gradle=rootTemplate('app/build.gradle')
+    .replace('@APPLICATION_ID@',applicationId).replace('@VERSION_CODE@',String(versionCode)).replace('@VERSION_NAME@',report.versionName);
+  write(output,'app/build.gradle',gradle+(adsDemo?'\n// Demo is never produced in a release variant.\nandroidComponents { beforeVariants(selector().withBuildType("release")) { variant -> variant.enable = false } }\ndependencies { implementation "com.yandex.android:mobileads:8.8.1" }\n':''),inventory);
   const hasIcon=icon!==undefined;
-  const title=manifest.title.ru??manifest.title.en??Object.values(manifest.title)[0];
-  write(output,'app/src/main/AndroidManifest.xml',rootTemplate('app/src/main/AndroidManifest.xml')
-    .replace('@APP_LABEL@',xml(title)).replace('@ICON@',hasIcon?' android:icon="@drawable/ludory_icon"':''),inventory);
+  const title=(manifest.title.ru??manifest.title.en??Object.values(manifest.title)[0])+(adsDemo?' [DEMO]':'');
+  let androidManifest=rootTemplate('app/src/main/AndroidManifest.xml')
+        .replace('@APP_LABEL@',xml(title)).replace('@ICON@',hasIcon?' android:icon="@drawable/ludory_icon"':'');
+  if(adsDemo){
+    androidManifest=demoManifest(androidManifest);
+    write(output,'app/src/main/java/org/ludory/rustore/DemoAdsController.java',rootTemplate('../android-demo/DemoAdsController.java'),inventory);
+  }
+  write(output,'app/src/main/AndroidManifest.xml',androidManifest,inventory);
   if (hasIcon) {
     const image=await sharp(archive.fileContents.get(icon),{failOn:'error'}).resize(192,192,{fit:'contain',background:'#142432'}).png().toBuffer();
     write(output,'app/src/main/res/drawable-nodpi/ludory_icon.png',image,inventory);

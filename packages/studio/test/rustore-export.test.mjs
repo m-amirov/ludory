@@ -8,8 +8,8 @@ import { zipSync } from 'fflate';
 import sharp from 'sharp';
 import { runCli } from '../src/cli.mjs';
 import { inspectYandexArchive } from '@ludory/release';
-import { exportRustoreCandidate, deriveRuStoreBundle } from '../src/rustore-export.mjs';
-import { createAdGateway, wireLifecycle } from '../src/rustore-runtime.mjs';
+import { exportRustoreCandidate, deriveRuStoreBundle, demoActivity } from '../src/rustore-export.mjs';
+import { createAdGateway, wireLifecycle, createNativeDemoAdProvider } from '../src/rustore-runtime.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
 const bundle = '// src/f5b2-platform-entry.js\nimport { createYandexConnector } from "../assets/ludory-yandex.js";\n\n// src/main.js\nasync function startNarrative() {}\nconst story_exports = {};\n// src/f5b2-platform-entry.js\nvoid startNarrative({ platform: createYandexConnector() });\n';
@@ -187,4 +187,56 @@ test('journal manifest is exact-archive-bound and only recognized native journal
   fs.writeFileSync(filename,JSON.stringify(item));
   await assert.rejects(exportRustoreCandidate({...cfg,journalManifest:filename,apply:true}),/journal renderer contract not recognized/);
   assert.equal(fs.existsSync(cfg.output),false);
+});
+
+test('demo provider is explicit, isolated, not eligible for release; no network permission in ordinary project',async t=>{
+  const cfg=fixture(t);
+  await assert.rejects(exportRustoreCandidate({...cfg,adsDemo:true}),/adsdemo/i);
+  const done=await exportRustoreCandidate({...cfg,applicationId:cfg.applicationId+'.adsdemo',adsDemo:true,apply:true});
+  assert.equal(done.ads,'YANDEX_DEMO_ONLY');
+  assert.equal(done.releaseReady,false);assert.equal(done.publicationAllowed,false);
+  const manifest=fs.readFileSync(path.join(cfg.output,'app/src/main/AndroidManifest.xml'),'utf8');
+  assert.match(manifest,/AUTOMATIC_SDK_INITIALIZATION/);
+  assert.match(manifest,/android.permission.INTERNET/);
+  const gradle=fs.readFileSync(path.join(cfg.output,'app/build.gradle'),'utf8');
+  assert.match(gradle,/com.yandex.android:mobileads:8.8.1/);
+  assert.match(gradle,/withBuildType\("release"\)/);
+  const native=fs.readFileSync(path.join(cfg.output,'app/src/main/java/org/ludory/rustore/DemoAdsController.java'),'utf8');
+  assert.match(native,/demo-interstitial-yandex/);assert.doesNotMatch(native,/addJavascriptInterface/);
+  const script=fs.readFileSync(path.join(cfg.output,'app/src/main/assets/game/src/main.js'),'utf8');
+  assert.match(script,/createNativeDemoAdProvider/);
+});
+
+test('native demo provider only consumes current port request, no-fill never locks host',async()=>{
+  const listeners=new Map(),timers=new Map();
+  let tid=0,held=0;
+  const fake={addEventListener:(k,fn)=>listeners.set(k,fn),removeEventListener:k=>listeners.delete(k),
+    setTimeout:fn=>{timers.set(++tid,fn);return tid},clearTimeout:id=>timers.delete(id)};
+  const port={sent:[],postMessage(v){this.sent.push(v)},start(){},close(){this.closed=true}};
+  const p=createNativeDemoAdProvider(fake);
+  let t=0;
+  const g=createAdGateway({provider:p,now:()=>t,acquirePause:()=>{held++;return()=>held--}});
+  t=300000;
+  assert.equal((await g.show({eligible:true})).reason,'NO_FILL');assert.equal(held,0);
+  listeners.get('message')({data:'incorrect',ports:[port]});
+  assert.equal(p.canShow(),false);
+  listeners.get('message')({data:'LUDORY_ADS_DEMO_PORT_V1',ports:[port]});
+  port.onmessage({data:'ready:1'});assert.equal(p.canShow(),true);
+  const a=g.show({eligible:true});assert.equal(held,1);
+  assert.deepEqual(port.sent,['show:1']);
+  port.onmessage({data:'result:999:1'});assert.equal(held,1);
+  port.onmessage({data:'result:1:0'});
+  assert.equal((await a).shown,false);assert.equal(held,0);assert.equal(timers.size,0);
+  p.dispose();assert.equal(port.closed,true);assert.equal(p.canShow(),false);
+});
+
+test('demo activity accepts Windows CRLF checkout without weakening exact template drift guard',()=>{
+  const template=fs.readFileSync(new URL('../rustore/android/app/src/main/java/org/ludory/rustore/MainActivity.java',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  const crlf=template.replace(/\n/g,'\r\n');
+  const expected=demoActivity(template);
+  assert.equal(demoActivity(crlf),expected);
+  assert.match(expected,/demoAds=new DemoAdsController/);
+  assert.match(expected,/demoAds\.attach\(\)/);
+  assert.throws(()=>demoActivity(crlf.replace('web.loadUrl(PAGE);','web.loadUrl(OTHER_PAGE);')),/template drift/);
+  assert.throws(()=>demoActivity(crlf+'\r\n    private WebView web;\r\n'),/template drift/);
 });

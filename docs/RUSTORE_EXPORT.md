@@ -56,3 +56,16 @@ The existing engine journal (memories, photo album, keepsakes, messages and rela
 Notes are a projection of the validated current narrative `actionLog`, not a second mutable save. They become visible only after a committed action, never merely by entering a scene, predicting a branch or reading an unselected answer. Repeated triggers for the same note unlock it once. Native Back reverts the action log, so future/abandoned-branch notes disappear; an existing saved checkpoint reconstructs its note history without migration. The newest note is displayed first. Project-specific note content remains external and receipt-bound; the engine does not invent future story events.
 
 QA: `node --test packages/studio/test/rustore-journal.test.mjs packages/studio/test/rustore-export.test.mjs`.
+
+## Optional separate advertising demo (never a production release)
+
+The default remains NO_ADS. To generate an isolated SDK verification build, use **an application ID ending in .adsdemo** and add `--ads-demo` to the same export command (new output directory). The app label has [DEMO], and release variants are disabled. The demo uses only `demo-interstitial-yandex` with pinned [Android Yandex Mobile Ads SDK 8.8.1](https://ads.yandex.com/helpcenter/ru/dev/android/quick-start). It cannot accept a production ad ID.
+
+The native controller asks the tester before any SDK initialization or demo requests. A decline leaves the game playable; no ad identifier/location permission and no personalized consent are granted. A permitted demo enables only the test SDK; it preloads an ad, uses a scoped local-origin WebMessagePort (no generic native JavaScript interface), and refuses a request without a loaded ad or foreground Activity. The authored boundary hook and both JavaScript and native cooldown/caps remain in force. No-fill or failure does not retry in a loading failure callback and never fabricates a shown ad; a successful show is recognized only by the SDK callback.
+
+Demo dependency resolution requires network access to Maven repositories; the actual device SDK logs, programmatic consent, background/fullscreen dismissal and offline no-fill behavior must be checked on a physical Android before using this adapter. Ads are never monetized in this demo. Production SDK integration, current legal/privacy/age requirements, actual account/ad unit IDs, RuStore declarations, store approval and RSYA moderation are separate gates.
+
+References: [interstitial integration](https://ads.yandex.com/helpcenter/ru/dev/android/interstitial), [SDK demo blocks](https://ads.yandex.com/helpcenter/ru/dev/android/demo-blocks), [privacy](https://ads.yandex.com/helpcenter/ru/dev/android/gdpr).
+
+
+An optional local browser QA can replay an authorized synthetic action trace with `packages/studio/test/browser/rustore-ads-boundary-smoke.mjs`: it substitutes a MessagePort test double, advances a test clock past the initial cooldown, and returns no-fill at the first authored episode boundary. This verifies actual boundary gating and continuation with no ad network or impression; it is not an Android device test.
