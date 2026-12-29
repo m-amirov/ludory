@@ -140,7 +140,7 @@ do not run it against frozen existing games. CEOS history import is not planned.
 function argumentsFor(command, argv) {
   const common = new Set(['--project', '--json']);
   const workflowCommon = [...common];
-  const allowed = command === 'rustore-export' ? new Set(['--archive','--receipt','--output','--application-id','--version-code','--version-name','--icon','--paired-receipt','--source-dir','--quality','--reuse-hq','--apply','--json'])
+  const allowed = command === 'rustore-export' ? new Set(['--archive','--receipt','--output','--application-id','--version-code','--version-name','--icon','--paired-receipt','--source-dir','--quality','--reuse-hq','--portrait-manifest','--apply','--json'])
     : command === 'preview' ? new Set([...common, '--target', '--lan', '--port'])
     : command === 'qa-simulate'
     ? new Set(['--target', '--archive', '--receipt', '--sdk-evidence', '--rights', '--metadata', '--promo-root', '--json'])
@@ -669,7 +669,7 @@ export function runCli(argv, { out = text => process.stdout.write(text), err = t
         archive:flags.get('--archive'), receipt:flags.get('--receipt'), output:flags.get('--output'),
         applicationId:flags.get('--application-id'), versionCode:Number(flags.get('--version-code')),
         versionName:flags.get('--version-name'), icon:flags.get('--icon'),
-        pairedReceipt:flags.get('--paired-receipt'), sourceDirectory:flags.get('--source-dir'), reuseDirectory:flags.get('--reuse-hq'),
+        pairedReceipt:flags.get('--paired-receipt'), sourceDirectory:flags.get('--source-dir'), reuseDirectory:flags.get('--reuse-hq'), portraitManifest:flags.get('--portrait-manifest'),
         quality:flags.has('--quality') ? Number(flags.get('--quality')) : 92, apply:flags.has('--apply'),
       }).then(result => {
         out(flags.has('--json') ? JSON.stringify(result,null,2)+'\n' : result.status+' | '+result.output+' | NO_ADS; Android device QA NOT_RUN\n');
