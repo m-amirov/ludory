@@ -8,7 +8,7 @@ import { zipSync } from 'fflate';
 import sharp from 'sharp';
 import { runCli } from '../src/cli.mjs';
 import { inspectYandexArchive } from '@ludory/release';
-import { exportRustoreCandidate, deriveRuStoreBundle } from '../src/rustore-export.mjs';
+import { exportRustoreCandidate, deriveRuStoreBundle, demoActivity } from '../src/rustore-export.mjs';
 import { createAdGateway, wireLifecycle, createNativeDemoAdProvider } from '../src/rustore-runtime.mjs';
 
 const sha = bytes => createHash('sha256').update(bytes).digest('hex');
@@ -228,4 +228,15 @@ test('native demo provider only consumes current port request, no-fill never loc
   port.onmessage({data:'result:1:0'});
   assert.equal((await a).shown,false);assert.equal(held,0);assert.equal(timers.size,0);
   p.dispose();assert.equal(port.closed,true);assert.equal(p.canShow(),false);
+});
+
+test('demo activity accepts Windows CRLF checkout without weakening exact template drift guard',()=>{
+  const template=fs.readFileSync(new URL('../rustore/android/app/src/main/java/org/ludory/rustore/MainActivity.java',import.meta.url),'utf8').replace(/\r\n/g,'\n');
+  const crlf=template.replace(/\n/g,'\r\n');
+  const expected=demoActivity(template);
+  assert.equal(demoActivity(crlf),expected);
+  assert.match(expected,/demoAds=new DemoAdsController/);
+  assert.match(expected,/demoAds\.attach\(\)/);
+  assert.throws(()=>demoActivity(crlf.replace('web.loadUrl(PAGE);','web.loadUrl(OTHER_PAGE);')),/template drift/);
+  assert.throws(()=>demoActivity(crlf+'\r\n    private WebView web;\r\n'),/template drift/);
 });

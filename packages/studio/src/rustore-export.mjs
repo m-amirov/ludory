@@ -238,7 +238,10 @@ async function readPortraitOverrides(filename, archive) {
   return result;
 }
 
-function demoActivity(source) {
+export function demoActivity(source) {
+  // Git on Windows can materialize Java templates with CRLF. Normalize only
+  // this derived demo source before exact, uniqueness-checked anchor editing.
+  source=source.replace(/\r\n/g,'\n');
   function replace(from,to) {
     if(source.split(from).length!==2)throw new Error('RuStore demo native adapter template drift');
     source=source.replace(from,to);
