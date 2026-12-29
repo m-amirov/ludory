@@ -265,6 +265,9 @@ test('production ads require explicit package/archive-bound config, real-shaped 
   assert.match(native,/R-M-123-456/);assert.doesNotMatch(native,/demo-interstitial|addJavascriptInterface/);
   assert.match(native,/loader.cancelLoading\(\)/);assert.match(native,/setUserConsent\(false\)/);
   assert.match(native,/preferences.getBoolean\("allowed",false\)/);
+  const constructor = native.slice(native.indexOf('ProductionAdsController(Activity'), native.indexOf('private void openPrivacy'));
+  assert.doesNotMatch(constructor,/openPrivacy\(|\.show\(|enable\(|initialize\(|loadAd\(/,'fresh launch must not show a dialog or start SDK');
+  assert.match(native,/else if\(\x22privacy:ru\x22\.equals\(data\)\|\|\x22privacy:en\x22\.equals\(data\)\)openPrivacy/);
   assert.match(native,/frequency.eligible\(wall\)/);
   assert.match(native,/putLong\("ad_attempt_newer",frequency.newer\(\)\).commit\(\)/);
   assert.ok(fs.existsSync(path.join(cfg.output,'app/src/main/java/org/ludory/rustore/ProductionAdFrequency.java')));
