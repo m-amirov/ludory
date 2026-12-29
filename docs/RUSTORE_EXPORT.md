@@ -66,3 +66,6 @@ The native controller asks the tester before any SDK initialization or demo requ
 Demo dependency resolution requires network access to Maven repositories; the actual device SDK logs, programmatic consent, background/fullscreen dismissal and offline no-fill behavior must be checked on a physical Android before using this adapter. Ads are never monetized in this demo. Production SDK integration, current legal/privacy/age requirements, actual account/ad unit IDs, RuStore declarations, store approval and RSYA moderation are separate gates.
 
 References: [interstitial integration](https://ads.yandex.com/helpcenter/ru/dev/android/interstitial), [SDK demo blocks](https://ads.yandex.com/helpcenter/ru/dev/android/demo-blocks), [privacy](https://ads.yandex.com/helpcenter/ru/dev/android/gdpr).
+
+
+An optional local browser QA can replay an authorized synthetic action trace with `packages/studio/test/browser/rustore-ads-boundary-smoke.mjs`: it substitutes a MessagePort test double, advances a test clock past the initial cooldown, and returns no-fill at the first authored episode boundary. This verifies actual boundary gating and continuation with no ad network or impression; it is not an Android device test.
