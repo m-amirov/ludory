@@ -1,0 +1,159 @@
+// Platform-neutral ad policy and pause ownership; no ad SDK or network in this module.
+export function createAdGateway({ provider = null, now = Date.now, acquirePause = () => () => {} } = {}) {
+  const started = now();
+  let active = false;
+  let attempts = [];
+  return Object.freeze({
+    async show({ eligible } = {}) {
+      if (!provider) return { shown: false, reason: 'NO_ADS' };
+      const time = now();
+      attempts = attempts.filter(n => n > time - 900000);
+      if (eligible !== true || active || !Number.isFinite(time) || time - started < 300000 ||
+          attempts.length >= 2 || attempts.some(n => time - n < 300000)) {
+        return { shown: false, reason: 'PLACEMENT_BLOCKED' };
+      }
+      active = true;
+      attempts.push(time); // Bound even failed requests; providers cannot force a retry.
+      let release;
+      try {
+        release = acquirePause();
+        const result = await provider.show();
+        return { shown: result?.shown === true, reason: result?.shown === true ? 'SHOWN' : 'NO_FILL' };
+      } catch {
+        return { shown: false, reason: 'OFFLINE_OR_UNAVAILABLE' };
+      } finally { try { release?.(); } finally { active = false; } }
+    }
+  });
+}
+
+export function wireLifecycle(host) {
+  let active = true;
+  let ownsPause = false;
+  let locks = 0;
+  function sync() {
+    const status = host.getStatus();
+    if ((!active || locks) && status === 'RUNNING') {
+      host.pause();
+      ownsPause = true;
+    } else if (active && !locks && ownsPause) {
+      ownsPause = false;
+      if (status === 'PAUSED') host.resume();
+    }
+  }
+  return Object.freeze({
+    setActive(value) { active = value === true; sync(); },
+    acquirePause() {
+      locks++;
+      sync();
+      let released = false;
+      return () => { if (!released) { released = true; locks--; sync(); } };
+    },
+  });
+}
+
+// Called with the archived authored launcher; the source graph and its media are unchanged.
+export function installRuStoreNarrative({ startNarrative, authoredStory, windowObject = globalThis.window, adProvider = null } = {}) {
+  const doc = windowObject.document;
+  const root = doc.querySelector('#game');
+  const status = doc.querySelector('#status');
+  let host, lifecycle, stopAds, languageObserver;
+  let foreground = true;
+  let activeBeforeHide = true;
+  let savingFromLifecycle = false;
+  const local = windowObject.localStorage;
+  const gameKey = 'ludory:rustore:v1:';
+  const safeSave = () => {
+    // The launcher disables Save on a failed/corrupt restore. Never overwrite that record.
+    if (host && !doc.querySelector('#save')?.disabled && ['RUNNING','PAUSED'].includes(host.getStatus())) {
+      savingFromLifecycle = true;
+      try { doc.querySelector('#save')?.click(); } finally { savingFromLifecycle = false; }
+    }
+  };
+  const sync = () => {
+    const active = foreground && !doc.hidden;
+    const resumed = active && !activeBeforeHide;
+    if (!active && activeBeforeHide) safeSave();
+    activeBeforeHide = active;
+    lifecycle?.setActive(active);
+    if (resumed) doc.dispatchEvent(new windowObject.Event('ludory:android-resume'));
+  };
+  const goBack = () => {
+    if (!host) return false;
+    const settings = doc.querySelector('[data-ui="settings-panel"]');
+    if (settings && !settings.hidden) { settings.hidden = true; return true; }
+    const menu = doc.querySelector('[data-ui="open-menu"]');
+    if (menu && root && !root.inert) { menu.click(); return true; }
+    const previous = root?.querySelector('button[data-action="narrative:back"]:not([disabled])');
+    if (!menu && previous && !root.inert) { previous.click(); return true; }
+    safeSave();
+    return false;
+  };
+  // Do not expose a Java object or connect to a remote host.
+  windowObject.LudoryRuStore = Object.freeze({
+    lifecycle(value) { foreground = value === true; sync(); },
+    goBack,
+  });
+  const visibility = () => sync();
+  // Authored pagination sets a pending flag before dispatch. Never deliver
+  // taps while the native Activity is suspended or an ad owns the pause.
+  const inactiveInput = event => {
+    if (!savingFromLifecycle && (!foreground || doc.hidden || host?.getStatus() === 'PAUSED')) {
+      event.preventDefault(); event.stopImmediatePropagation();
+    }
+  };
+  for (const type of ['click','pointerdown','pointerup','keydown']) doc.addEventListener(type,inactiveInput,true);
+  doc.addEventListener('visibilitychange', visibility);
+  doc.addEventListener('contextmenu', event => event.preventDefault());
+  doc.addEventListener('dragstart', event => event.preventDefault());
+  const style = doc.createElement('style');
+  style.textContent = 'html,body,#game {-webkit-touch-callout:none; -webkit-user-select:none; user-select:none;} input,textarea {-webkit-user-select:auto;user-select:auto;}';
+  doc.head.append(style);
+  const gateway = createAdGateway({ provider: adProvider, acquirePause: () => lifecycle?.acquirePause() ?? (() => {}) }); // NoAds baseline. An explicitly approved native provider is a separate build.
+  return startNarrative({ platform: { async prepare(game) {
+    const ns = gameKey + game.id + ':';
+    const locales = ['ru','en'].filter(locale => Object.hasOwn(game.title,locale));
+    if (!locales.length) throw new Error('RuStore narrative requires Russian or English localization');
+    const preferred = (local.getItem(ns + 'locale') || windowObject.navigator.language || 'ru').split('-')[0];
+    const locale = locales.includes(preferred) ? preferred : locales.includes('ru') ? 'ru' : locales[0];
+    const storage = Object.freeze({
+      async load(key) { const result = local.getItem(ns + key); return result === null ? null : JSON.parse(result); },
+      async save(key, record) { local.setItem(ns + key, JSON.stringify(record)); },
+      async clear(key) { local.removeItem(ns + key); },
+    });
+    languageObserver = new windowObject.MutationObserver(() => {
+      const language = doc.documentElement.lang;
+      if (locales.includes(language)) local.setItem(ns + 'locale', language);
+    });
+    languageObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['lang'] });
+    return { storage, locale, supportedLocales: locales,
+      attach(runtimeHost) { host = runtimeHost; lifecycle = wireLifecycle(host); },
+      async ready() {},
+      async dispose() {
+        stopAds?.(); languageObserver?.disconnect();
+        doc.removeEventListener('visibilitychange', visibility);
+        for (const type of ['click','pointerdown','pointerup','keydown']) doc.removeEventListener(type,inactiveInput,true);
+      },
+    };
+  } } }).then(runtimeHost => {
+    host = runtimeHost;
+    sync();
+    const install = authoredStory?.installNarrativeInterstitials;
+    if (typeof install === 'function') {
+      stopAds = install({ host, async showFullscreen() {
+        // The authored hook only runs on real forward actions at approved episode/break boundaries.
+        // NoAds never pauses, blocks, or shows a placeholder over the story.
+        return gateway.show({ eligible: Boolean(!doc.hidden && foreground && !root?.inert && host.getStatus() === 'RUNNING') });
+      } });
+      status.dataset.interstitialStatus = 'no-ads-ready';
+    } else {
+      status.dataset.interstitialStatus = 'no-author-boundaries';
+    }
+    status.dataset.rustoreReady = 'true';
+    return host;
+  }).catch(error => {
+    delete status.dataset.rustoreReady;
+    status.dataset.errorCode = error.code ?? 'ERROR';
+    status.textContent = error.message;
+    throw error;
+  });
+}

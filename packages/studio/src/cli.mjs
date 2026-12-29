@@ -6,6 +6,7 @@ import { inspectProject, planInit, planMigration, applyPlan } from './projects.m
 import { listCatalog, showCatalog } from './catalog.mjs';
 import { planCreate, applyCreatePlan } from './scaffold.mjs';
 import { runPreviewCli } from './preview-cli.mjs';
+import { exportRustoreCandidate } from './rustore-export.mjs';
 import { planComponentUpdate, planAuthorAdoption, componentStatus, applyComponentPlan,
   previewComponentTrust, acceptComponentTrust,
   previewComponentGitRecovery, acceptComponentGitRecovery } from './component-updates.mjs';
@@ -51,6 +52,7 @@ const usage = `Ludory Studio ${studioVersion} — native game-development workfl
   ludory quality check --project <new-studio-game> [--tier <quick|deep>] [--apply] [--json]
   ludory quality status --project <new-studio-game> [--json]
   ludory quality evidence --project <new-studio-game> [--run <quality-id|latest>] [--json]
+  ludory export rustore --archive <narrative-yandex.zip> --receipt <build-receipt.json> --output <new-directory> --application-id <android-id> --version-code <number> [--version-name <name>] [--icon <archive-image>] [--paired-receipt <json> --source-dir <directory> --quality <80..100> --reuse-hq <prior-directory>] [--apply] [--json]
   ludory release check --archive <candidate.zip> --receipt <build-receipt.json> --sdk-evidence <yandex-c5-contract.json> --rights <rights.json> [--json]
   ludory release plan --archive <candidate.zip> --receipt <build-receipt.json> --sdk-evidence <yandex-c5-contract.json> --rights <rights.json> [--field-evidence <self-report.json>] [--json]
   ludory release vk-check --archive <vk-candidate.zip> --receipt <vk-build-receipt.json> [--json]
@@ -138,7 +140,8 @@ do not run it against frozen existing games. CEOS history import is not planned.
 function argumentsFor(command, argv) {
   const common = new Set(['--project', '--json']);
   const workflowCommon = [...common];
-  const allowed = command === 'preview' ? new Set([...common, '--target', '--lan', '--port'])
+  const allowed = command === 'rustore-export' ? new Set(['--archive','--receipt','--output','--application-id','--version-code','--version-name','--icon','--paired-receipt','--source-dir','--quality','--reuse-hq','--apply','--json'])
+    : command === 'preview' ? new Set([...common, '--target', '--lan', '--port'])
     : command === 'qa-simulate'
     ? new Set(['--target', '--archive', '--receipt', '--sdk-evidence', '--rights', '--metadata', '--promo-root', '--json'])
     : command === 'qa-capture'
@@ -213,7 +216,7 @@ function argumentsFor(command, argv) {
     if (!value || value.startsWith('--')) throw new Error(`Missing value for ${key}`);
     flags.set(key, value);
   }
-  if (!['helper-install', 'components-native', 'profiles-list', 'templates-list', 'profiles-show', 'templates-show', 'release-check', 'release-plan', 'release-vk-check', 'qa-simulate', 'qa-capture', 'qa-handoff', 'qa-review', 'qa-review-status', 'qa-review-restart', 'qa-repair-status', 'qa-repair-next', 'qa-repair-record'].includes(command) && !flags.get('--project')) {
+  if (!['rustore-export', 'helper-install', 'components-native', 'profiles-list', 'templates-list', 'profiles-show', 'templates-show', 'release-check', 'release-plan', 'release-vk-check', 'qa-simulate', 'qa-capture', 'qa-handoff', 'qa-review', 'qa-review-status', 'qa-review-restart', 'qa-repair-status', 'qa-repair-next', 'qa-repair-record'].includes(command) && !flags.get('--project')) {
     throw new Error('--project is required');
   }
   if (command === 'release-check' || command === 'release-plan') {
@@ -654,6 +657,28 @@ export function runCli(argv, { out = text => process.stdout.write(text), err = t
       if (rest.length) throw new Error('help takes no options');
       out(usage);
       return 0;
+    }
+    if (command === 'export') {
+      const [operation, ...args] = rest;
+      if (operation !== 'rustore') throw new Error('Unknown export target: ' + (operation || '(missing)'));
+      const flags = argumentsFor('rustore-export', args);
+      for (const required of ['--archive','--receipt','--output','--application-id','--version-code']) {
+        if (!flags.has(required)) throw new Error(required+' is required for RuStore export');
+      }
+      return exportRustoreCandidate({
+        archive:flags.get('--archive'), receipt:flags.get('--receipt'), output:flags.get('--output'),
+        applicationId:flags.get('--application-id'), versionCode:Number(flags.get('--version-code')),
+        versionName:flags.get('--version-name'), icon:flags.get('--icon'),
+        pairedReceipt:flags.get('--paired-receipt'), sourceDirectory:flags.get('--source-dir'), reuseDirectory:flags.get('--reuse-hq'),
+        quality:flags.has('--quality') ? Number(flags.get('--quality')) : 92, apply:flags.has('--apply'),
+      }).then(result => {
+        out(flags.has('--json') ? JSON.stringify(result,null,2)+'\n' : result.status+' | '+result.output+' | NO_ADS; Android device QA NOT_RUN\n');
+        return 0;
+      }).catch(error => {
+        const failed={status:'BLOCKED',target:'rustore',reason:error.message,releaseReady:false,publicationAllowed:false};
+        out(flags.has('--json') ? JSON.stringify(failed,null,2)+'\n' : 'BLOCKED: '+error.message+'\n');
+        return 2;
+      });
     }
     if (command === 'preview') {
       const flags = argumentsFor('preview', rest);

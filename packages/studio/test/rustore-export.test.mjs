@@ -1,0 +1,158 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { zipSync } from 'fflate';
+import sharp from 'sharp';
+import { runCli } from '../src/cli.mjs';
+import { inspectYandexArchive } from '@ludory/release';
+import { exportRustoreCandidate, deriveRuStoreBundle } from '../src/rustore-export.mjs';
+import { createAdGateway, wireLifecycle } from '../src/rustore-runtime.mjs';
+
+const sha = bytes => createHash('sha256').update(bytes).digest('hex');
+const bundle = '// src/f5b2-platform-entry.js\nimport { createYandexConnector } from "../assets/ludory-yandex.js";\n\n// src/main.js\nasync function startNarrative() {}\nconst story_exports = {};\n// src/f5b2-platform-entry.js\nvoid startNarrative({ platform: createYandexConnector() });\n';
+function fixture(t, changes = {}) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ludory-rustore-test-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const files = {
+    'index.html': '<!doctype html><html><head><title>Game</title><script src="/sdk.js"></script></head><body><main id="game"></main><script type="module" src="src/main.js"></script></body></html>',
+    'ludory.project.json': JSON.stringify({ schemaVersion: 1, id: 'zip-game', version: '0.1.0', title: { en: 'ZIP game', ru: 'Игра' }, engine: 'web', targets: ['yandex-games'] }),
+    'assets/ludory-yandex.js': '/* generated runtime */',
+    'src/main.js': bundle,
+    'assets/icon.png': 'PNG bytes',
+    ...changes,
+  };
+  const archive = path.join(root, 'candidate.zip');
+  fs.writeFileSync(archive, Buffer.from(zipSync(Object.fromEntries(Object.entries(files).map(([k,v])=>[k,Buffer.from(v)])), {level:0})));
+  const snapshot = inspectYandexArchive(archive);
+  const receipt = path.join(root, 'receipt.json');
+  fs.writeFileSync(receipt, JSON.stringify({archivePath:archive,sha256:snapshot.sha256,files:snapshot.files}));
+  const output = path.join(root,'native');
+  return { root, archive, receipt, output, applicationId:'ru.example.zippedgame', versionCode:1 };
+}
+
+test('preview writes nothing; apply generates an offline native Android project, preserves assets and strips web SDK', async t => {
+  const cfg = fixture(t);
+  const original = sha(fs.readFileSync(cfg.archive));
+  const result = await exportRustoreCandidate(cfg);
+  assert.equal(result.status,'READY');
+  assert.equal(fs.existsSync(cfg.output),false);
+  const done = await exportRustoreCandidate({...cfg,apply:true});
+  assert.equal(done.status,'ANDROID_PROJECT_BUILT');
+  assert.equal(done.releaseReady,false);
+  assert.equal(done.publicationAllowed,false);
+  const dir=path.join(cfg.output,'app/src/main/assets/game');
+  assert.equal(fs.readFileSync(path.join(dir,'assets/icon.png'),'utf8'),'PNG bytes');
+  assert.equal(fs.existsSync(path.join(dir,'assets/ludory-yandex.js')),false);
+  const js=fs.readFileSync(path.join(dir,'src/main.js'),'utf8');
+  assert.doesNotMatch(js,/createYandex|YaGames|ludory-yandex/);
+  assert.match(js,/installRuStoreNarrative/);
+  assert.match(fs.readFileSync(path.join(dir,'src/rustore-runtime.mjs'),'utf8'),/LudoryRuStore/);
+  const html=fs.readFileSync(path.join(dir,'index.html'),'utf8');
+  assert.doesNotMatch(html,/\/sdk\.js/);
+  assert.match(html,/Content-Security-Policy/i);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'ludory.project.json'),'utf8')).targets[0],'rustore');
+  assert.doesNotMatch(fs.readFileSync(path.join(cfg.output,'app/src/main/AndroidManifest.xml'),'utf8'),/android.permission.INTERNET/);
+  assert.equal(sha(fs.readFileSync(cfg.archive)),original);
+  await assert.rejects(exportRustoreCandidate({...cfg,apply:true}),/output|exists/i);
+});
+
+test('rejects altered receipts and unknown or residual executable SDK contracts', async t => {
+  const cfg=fixture(t);
+  const receipt=JSON.parse(fs.readFileSync(cfg.receipt));receipt.files[0].sha256='0'.repeat(64);
+  fs.writeFileSync(cfg.receipt,JSON.stringify(receipt));
+  await assert.rejects(exportRustoreCandidate({...cfg,apply:true}),/receipt|inventory/i);
+  assert.equal(fs.existsSync(cfg.output),false);
+  assert.throws(()=>deriveRuStoreBundle('console.log(1)'),/contract/i);
+  assert.throws(()=>deriveRuStoreBundle(bundle.replace('const story_exports = {};','const story_exports = {}; const foreign=YaGames;')),/platform|SDK/i);
+});
+
+test('NoAds is instantaneous; real providers are capped, hidden or unsafe placements skipped', async () => {
+  let time=0, calls=0;
+  const empty=createAdGateway({now:()=>time});
+  assert.deepEqual(await empty.show({eligible:true}),{shown:false,reason:'NO_ADS'});
+  const g=createAdGateway({now:()=>time,provider:{show:async()=>{calls++;return {shown:true}}}});
+  time=300000;
+  assert.equal((await g.show({eligible:false})).shown,false);
+  assert.equal((await g.show({eligible:true})).shown,true);
+  time+=60000;
+  assert.equal((await g.show({eligible:true})).shown,false);
+  time+=240000;
+  assert.equal((await g.show({eligible:true})).shown,true);
+  time+=300000;
+  assert.equal((await g.show({eligible:true})).shown,false);
+  assert.equal(calls,2);
+});
+
+test('native lifecycle pauses running host, resumes only its own pause and leaves manual pauses intact',()=>{
+  let state='RUNNING',p=0,r=0;
+  const host={getStatus:()=>state,pause(){p++;state='PAUSED'},resume(){r++;state='RUNNING'}};
+  const lifecycle=wireLifecycle(host);
+  lifecycle.setActive(false); lifecycle.setActive(false);
+  assert.equal(p,1); assert.equal(state,'PAUSED');
+  lifecycle.setActive(true); assert.equal(r,1);
+  state='PAUSED'; lifecycle.setActive(false); lifecycle.setActive(true);
+  assert.equal(r,1);
+});
+
+test('HQ conversion verifies source and paired candidate, preserves original dimensions and refuses drift', async t=>{
+  const original=await sharp({create:{width:24,height:18,channels:3,background:'#557755'}}).png().toBuffer();
+  const low=await sharp(original).resize(12,9).webp({quality:60}).toBuffer();
+  const cfg=fixture(t,{'assets/detail.webp':low});
+  const dir=path.join(cfg.root,'source');fs.mkdirSync(path.join(dir,'assets'),{recursive:true});
+  fs.writeFileSync(path.join(dir,'assets/detail.png'),original);
+  const rec=JSON.parse(fs.readFileSync(cfg.receipt));
+  const pair=path.join(cfg.root,'pair.json');
+  fs.writeFileSync(pair,JSON.stringify({sourceFiles:[{path:'assets/detail.png',sha256:sha(original),size:original.length}],candidates:[{
+    target:'yandex-games',archiveSha256:rec.sha256,files:rec.files,
+    assetDerivations:[{sourcePath:'assets/detail.png',sourceSha256:sha(original),sourceSize:original.length,
+      derivedPath:'assets/detail.webp',derivedSha256:sha(low),derivedSize:low.length,width:24,height:18}]
+  }]}));
+  const opts={...cfg,sourceDirectory:dir,pairedReceipt:pair,quality:92,apply:true};
+  const done=await exportRustoreCandidate(opts);
+  assert.equal(done.highQualityOriginals,1);
+  const b=fs.readFileSync(path.join(cfg.output,'app/src/main/assets/game/assets/detail.webp'));
+  const m=await sharp(b).metadata();assert.equal(m.width,24);assert.equal(m.height,18);
+  assert.equal(done.mediaDerivations[0].originalSha256,sha(original));
+  assert.equal(sha(fs.readFileSync(path.join(dir,'assets/detail.png'))),sha(original));
+    const copy=await exportRustoreCandidate({...opts,output:path.join(cfg.root,'reused'),reuseDirectory:cfg.output});
+  assert.equal(copy.reusedHighQuality,1);
+  assert.equal(copy.mediaDerivations[0].derivedSha256,done.mediaDerivations[0].derivedSha256);
+  fs.writeFileSync(path.join(cfg.output,'app/src/main/assets/game/assets/detail.webp'),'tampered');
+  await assert.rejects(exportRustoreCandidate({...opts,output:path.join(cfg.root,'reject-cache'),reuseDirectory:cfg.output}),/reuse bytes/i);
+  assert.equal(fs.existsSync(path.join(cfg.root,'reject-cache')),false);
+  fs.writeFileSync(path.join(dir,'assets/detail.png'),'changed');
+  await assert.rejects(exportRustoreCandidate({...opts,output:path.join(cfg.root,'new')}),/original changed/i);
+  assert.equal(fs.existsSync(path.join(cfg.root,'new')),false);
+  await assert.rejects(exportRustoreCandidate({...opts,output:path.join(dir,'child')}),/outside frozen source/i);
+});
+
+test('Studio command previews verified build and requires explicit apply',async t=>{
+  const cfg=fixture(t);
+  let stdout='';
+  const exit=await runCli(['export','rustore','--archive',cfg.archive,'--receipt',cfg.receipt,'--output',cfg.output,
+    '--application-id',cfg.applicationId,'--version-code','1','--json'],{out:v=>stdout+=v,err:v=>stdout+=v});
+  assert.equal(exit,0,stdout);
+  assert.equal(JSON.parse(stdout).status,'READY');
+  assert.equal(fs.existsSync(cfg.output),false);
+});
+
+test('ad provider acquires and releases pause exactly once even on no fill or failure',async()=>{
+  let t=0,held=0,release=0;
+  const g=createAdGateway({now:()=>t,provider:{show:async()=>{throw new Error('no network')}},
+    acquirePause:()=>{held++;return ()=>release++}});
+  t=300000;
+  assert.equal((await g.show({eligible:true})).reason,'OFFLINE_OR_UNAVAILABLE');
+  assert.equal(held,1);assert.equal(release,1);
+});
+
+test('RuStore derivation repairs only the known reader-pager resume lock',()=>{
+  const module='// src/ui/reader-pagination.js\nfunction installReaderPagination({document:doc}) { let nativeAdvancePending = false; }\n';
+  const sample=bundle.replace('// src/main.js',module+'// src/main.js');
+  const derived=deriveRuStoreBundle(sample);
+  assert.match(derived,/ludory:android-resume/);
+  assert.match(derived,/nativeAdvancePending = false/);
+  assert.equal(derived.includes('void startNarrative({ platform: createYandexConnector() })'),false);
+});

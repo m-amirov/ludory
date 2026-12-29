@@ -223,3 +223,7 @@ node packages/studio/bin/ludory.mjs quality evidence --project /path/to/new-game
 - [Yandex Games Starter Kit](https://github.com/m-amirov/starter-kit-yandex-games) — read-only reference for runtime, templates and platform validation.
 
 Old games remain frozen until a **separate owner-approved** migration starts. Do not delete or overwrite the original repositories, import CEOS history, or run a legacy `migrate --apply` against them. `ludory adopt` is a **proposed future capability, not an implemented command**. For «Поцелуй на краю света», the recommended next step is a read-only source inventory followed by an independently created Studio project and an EP01–EP02 pilot; preserving save-state v4 and complete parity require explicit mapping and tests. See the [roadmap](docs/ROADMAP.md) and [owner's simplifying decision](docs/superpowers/specs/2026-10-24-native-dev-workflows-simplification-design.md).
+
+## Android / RuStore
+
+Receipt-verified narrative export into a standalone offline Android project: [build instructions](docs/RUSTORE_EXPORT.md). No ads or publication by default.
