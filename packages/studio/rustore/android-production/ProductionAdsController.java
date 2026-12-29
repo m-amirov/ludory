@@ -18,19 +18,18 @@ import com.yandex.mobile.ads.interstitial.InterstitialAd;
 import com.yandex.mobile.ads.interstitial.InterstitialAdEventListener;
 import com.yandex.mobile.ads.interstitial.InterstitialAdLoadListener;
 import com.yandex.mobile.ads.interstitial.InterstitialAdLoader;
-import java.util.ArrayDeque;
 import java.util.Locale;
 
 /** Real ads only for a separately approved application-specific RSYA config. */
 final class ProductionAdsController {
     private static final String UNIT = @AD_UNIT@;
     private static final String PRIVACY_URL = @PRIVACY_URL@;
-    private static final long COOLDOWN=300000,WINDOW=900000;
+    private static final long COOLDOWN=ProductionAdFrequency.COOLDOWN;
     private final Activity activity;
     private final WebView web;
     private final SharedPreferences preferences;
     private final long started=SystemClock.elapsedRealtime();
-    private final ArrayDeque<Long> attempts=new ArrayDeque<>();
+    private final ProductionAdFrequency frequency;
     private boolean foreground,allowed,initialized,initializing,disposed,loading,showing;
     private long loadGeneration=0,lastFailure=-1;
     private InterstitialAdLoader loader;
@@ -42,6 +41,7 @@ final class ProductionAdsController {
         this.activity=activity;this.web=web;
         preferences=activity.getSharedPreferences("ludory_ad_privacy_v1",Activity.MODE_PRIVATE);
         allowed=preferences.getBoolean("allowed",false);
+        frequency=new ProductionAdFrequency(preferences.getLong("ad_attempt_older",0),preferences.getLong("ad_attempt_newer",0));
         if(!preferences.contains("allowed"))openPrivacy(Locale.getDefault().getLanguage().equals("ru"));
     }
     private void openPrivacy(boolean ru) {
@@ -145,13 +145,17 @@ final class ProductionAdsController {
     }
     private void show(String id,WebMessagePort reply) {
         long time=SystemClock.elapsedRealtime();
-        while(!attempts.isEmpty()&&attempts.peekFirst()<=time-WINDOW)attempts.removeFirst();
+        final long wall=System.currentTimeMillis();
         if(!foreground||disposed||showing||loaded==null||activity.isFinishing()||
-            !allowed||time-started<COOLDOWN||attempts.size()>=2||
-            (!attempts.isEmpty()&&time-attempts.peekLast()<COOLDOWN)){
+            !allowed||time-started<COOLDOWN||!frequency.eligible(wall)){
             send(reply,"result:"+id+":0");ready();return;
         }
-        attempts.addLast(time);
+        frequency.record(wall);
+        // Persist before show. If disk write fails, don't risk an uncapped attempt.
+        if(!preferences.edit().putLong("ad_attempt_older",frequency.older())
+            .putLong("ad_attempt_newer",frequency.newer()).commit()){
+            send(reply,"result:"+id+":0");ready();return;
+        }
         final InterstitialAd ad=loaded;loaded=null;active=ad;showing=true;ready();
         final boolean[] observed={false};
         final boolean[] terminal={false};

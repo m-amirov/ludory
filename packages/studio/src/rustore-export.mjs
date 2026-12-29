@@ -376,6 +376,7 @@ export async function exportRustoreCandidate(options={}) {
     rootTemplate('../android-production/ProductionAdsController.java')
       .replace('@AD_UNIT@',JSON.stringify(production.interstitialUnitId))
       .replace('@PRIVACY_URL@',JSON.stringify(production.privacyPolicyUrl)),inventory);
+  if(production)write(output,'app/src/main/java/org/ludory/rustore/ProductionAdFrequency.java',rootTemplate('../android-production/ProductionAdFrequency.java'),inventory);
   if(production)write(output,'app/src/main/assets/YANDEX-MOBILE-ADS-NOTICE.txt',
     'Создано с использованием Yandex Mobile Ads SDK\nMade with Yandex Mobile Ads SDK\nhttps://yandex.ru/legal/mobileads_sdk_agreement/ru\n',inventory);
   write(output,'app/src/main/AndroidManifest.xml',androidManifest,inventory);

@@ -265,6 +265,9 @@ test('production ads require explicit package/archive-bound config, real-shaped 
   assert.match(native,/R-M-123-456/);assert.doesNotMatch(native,/demo-interstitial|addJavascriptInterface/);
   assert.match(native,/loader.cancelLoading\(\)/);assert.match(native,/setUserConsent\(false\)/);
   assert.match(native,/preferences.getBoolean\("allowed",false\)/);
+  assert.match(native,/frequency.eligible\(wall\)/);
+  assert.match(native,/putLong\("ad_attempt_newer",frequency.newer\(\)\).commit\(\)/);
+  assert.ok(fs.existsSync(path.join(cfg.output,'app/src/main/java/org/ludory/rustore/ProductionAdFrequency.java')));
   assert.match(native,/LUDORY_ADS_PRODUCTION_PORT_V1/);
   const script=fs.readFileSync(path.join(cfg.output,'app/src/main/assets/game/src/main.js'),'utf8');
   assert.match(script,/createNativeProductionAdProvider/);
