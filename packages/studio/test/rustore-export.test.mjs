@@ -156,3 +156,21 @@ test('RuStore derivation repairs only the known reader-pager resume lock',()=>{
   assert.match(derived,/nativeAdvancePending = false/);
   assert.equal(derived.includes('void startNarrative({ platform: createYandexConnector() })'),false);
 });
+
+test('portrait override rejects mismatched hashes, small images and unrecognized shell before writes', async t=>{
+  const cfg=fixture(t,{'assets/landscape.webp':'pinned desktop'});
+  const src=path.join(cfg.root,'portrait.png');
+  const filename=path.join(cfg.root,'portrait-overrides.json');
+  const small=await sharp({create:{width:350,height:700,channels:3,background:'#333'}}).png().toBuffer();
+  fs.writeFileSync(src,small);
+  const rec={desktop:'assets/landscape.webp',portrait:'assets/new-portrait.webp',source:'portrait.png',sha256:'0'.repeat(64)};
+  const write=()=>fs.writeFileSync(filename,JSON.stringify([rec]));
+  write();
+  await assert.rejects(exportRustoreCandidate({...cfg,portraitManifest:filename,apply:true}),/hash mismatch/);
+  rec.sha256=sha(small);write();
+  await assert.rejects(exportRustoreCandidate({...cfg,portraitManifest:filename,apply:true}),/high-resolution portrait/);
+  const valid=await sharp({create:{width:650,height:1200,channels:3,background:'#333'}}).png().toBuffer();
+  fs.writeFileSync(src,valid);rec.sha256=sha(valid);write();
+  await assert.rejects(exportRustoreCandidate({...cfg,portraitManifest:filename,apply:true}),/recognized responsive shell/);
+  assert.equal(fs.existsSync(cfg.output),false);
+});
