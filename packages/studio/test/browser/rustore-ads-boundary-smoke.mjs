@@ -11,7 +11,8 @@ if(!project||!traceFile||ack!=='--trusted')throw new Error('Provide verified pro
 const trace=JSON.parse(fs.readFileSync(traceFile));
 assert.ok(Array.isArray(trace.actionLog));
 const root=path.join(project,'app/src/main/assets/game'),receipt=JSON.parse(fs.readFileSync(path.join(project,'rustore.export.json')));
-assert.equal(receipt.ads,'YANDEX_DEMO_ONLY');
+assert.ok(['YANDEX_DEMO_ONLY','YANDEX_PRODUCTION_CONFIGURED'].includes(receipt.ads));
+const production=receipt.ads==='YANDEX_PRODUCTION_CONFIGURED';
 const assets=new Map(receipt.writes.filter(f=>f.path.startsWith('app/src/main/assets/game/')).map(f=>[f.path.slice('app/src/main/assets/game/'.length),f]));
 const types={'.html':'text/html','.js':'application/javascript','.mjs':'application/javascript','.json':'application/json','.css':'text/css','.webp':'image/webp','.png':'image/png','.jpg':'image/jpeg','.svg':'image/svg+xml','.mp3':'audio/mpeg','.ttf':'font/ttf','.txt':'text/plain'};
 const b=await chromium.launch({headless:true});
@@ -36,19 +37,27 @@ try{
   await p.goto('https://appassets.androidplatform.net/game/index.html');
   await p.waitForFunction(()=>document.querySelector('#status')?.dataset.rustoreReady==='true');
   await p.locator('[data-ui="continue-story"]').click();
-  await p.evaluate(()=>{
+  await p.evaluate(production=>{
     const channel=new MessageChannel(),port=channel.port1;
-    window.syntheticDemoRequests=[];
+    window.syntheticDemoRequests=[];window.syntheticPrivacyRequests=[];
     port.onmessage=e=>{
+      if(/^privacy:(ru|en)$/.test(e.data)){window.syntheticPrivacyRequests.push(e.data);return;}
       if(!/^show:[1-9][0-9]*$/.test(e.data))return;
       window.syntheticDemoRequests.push({request:e.data,beat:document.querySelector('.ludory-narrative__panel')?.dataset.beatId});
       // Deliberate no-fill; report no impression and release the gateway.
       setTimeout(()=>port.postMessage('result:'+e.data.split(':')[1]+':0'),50);
     };
-    window.postMessage('LUDORY_ADS_DEMO_PORT_V1',location.origin,[channel.port2]);
+    window.postMessage(production?'LUDORY_ADS_PRODUCTION_PORT_V1':'LUDORY_ADS_DEMO_PORT_V1',location.origin,[channel.port2]);
     port.postMessage('ready:1');
     window.advanceDemoTestClock(301000);
-  });
+  },production);
+  if(production){
+    await p.locator('[data-ui="open-menu"]').click();await p.locator('[data-ui="settings"]').click();
+    await p.locator('[data-ui="ad-privacy"]').click();
+    await p.waitForFunction(()=>window.syntheticPrivacyRequests.includes('privacy:ru'));
+    assert.match(await p.locator('[data-ui="ad-sdk-about"]').textContent(),/Yandex Mobile Ads SDK/);
+    await p.evaluate(()=>window.LudoryRuStore.goBack());await p.locator('[data-ui="continue-story"]').click();
+  }
   const firstBoundary=trace.actionLog.findIndex(a=>a.beatId==='s05-intro-01');
   assert.ok(firstBoundary>1);
   // Walk exact prior synthetic actions until the first authored episode boundary.
@@ -77,6 +86,6 @@ try{
   assert.deepEqual(await p.evaluate(()=>window.syntheticDemoRequests),[{request:'show:1',beat:'s05-intro-01'}]);
   assert.deepEqual(errors,[]);assert.deepEqual(remote,[]);assert.deepEqual(missing,[]);
   const result={status:'PASS_SIMULATED_BOUNDARY_NO_FILL',realRouteActions:readCount,syntheticRequests:await p.evaluate(()=>window.syntheticDemoRequests),
-    nextBeatAfterNoFill:'s05-intro-02',remote,missing,errors,actualSdkImpression:'NOT_RUN',actualAndroidDevice:'NOT_RUN'};
+    nextBeatAfterNoFill:'s05-intro-02',remote,missing,errors,privacyUI:production?await p.evaluate(()=>window.syntheticPrivacyRequests):'NOT_APPLICABLE',actualSdkImpression:'NOT_RUN',actualAndroidDevice:'NOT_RUN'};
   fs.writeFileSync(path.join(project,'qa-ads-boundary.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));
 }finally{await b.close();}

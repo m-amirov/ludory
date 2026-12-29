@@ -44,7 +44,7 @@ try {
   await page.goto(opened); await waitReady();
   assert.equal(await lang(),'ru');
   assert.equal(await menu(),true);
-  assert.equal(await page.evaluate(()=>document.querySelector('#status').dataset.interstitialStatus),receipt.ads==='YANDEX_DEMO_ONLY'?'demo-ads-provider':'no-ads-ready');
+  assert.equal(await page.evaluate(()=>document.querySelector('#status').dataset.interstitialStatus),receipt.ads==='YANDEX_PRODUCTION_CONFIGURED'?'production-ads-provider':receipt.ads==='YANDEX_DEMO_ONLY'?'demo-ads-provider':'no-ads-ready');
   await screenshot('qa-home-ru-390');
   await select('continue-story').click();assert.equal(await menu(),false);
   await page.waitForTimeout(600);

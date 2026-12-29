@@ -57,7 +57,7 @@ export function installRuStoreNarrative({ startNarrative, authoredStory, windowO
   const doc = windowObject.document;
   const root = doc.querySelector('#game');
   const status = doc.querySelector('#status');
-  let host, lifecycle, stopAds, languageObserver;
+  let host, lifecycle, stopAds, languageObserver, privacyObserver;
   let foreground = true;
   let activeBeforeHide = true;
   let savingFromLifecycle = false;
@@ -139,7 +139,7 @@ export function installRuStoreNarrative({ startNarrative, authoredStory, windowO
       attach(runtimeHost) { host = runtimeHost; lifecycle = wireLifecycle(host); },
       async ready() {},
       async dispose() {
-        stopAds?.(); languageObserver?.disconnect(); adProvider?.dispose?.();
+        stopAds?.(); languageObserver?.disconnect(); privacyObserver?.disconnect(); adProvider?.dispose?.();
         doc.removeEventListener('visibilitychange', visibility);
         for (const type of ['click','pointerdown','pointerup','keydown']) doc.removeEventListener(type,inactiveInput,true);
       },
@@ -148,13 +148,24 @@ export function installRuStoreNarrative({ startNarrative, authoredStory, windowO
     host = runtimeHost;
     sync();
     const install = authoredStory?.installNarrativeInterstitials;
+    if(adProvider?.openPrivacy){
+      const panel=doc.querySelector('[data-ui="settings-panel"]');
+      if(panel){const button=doc.createElement('button');button.type='button';button.dataset.ui='ad-privacy';
+        const about=doc.createElement('p');about.dataset.ui='ad-sdk-about';
+        about.style.cssText='font-size:0.72rem;opacity:0.78;margin:0.6rem 0 0;line-height:1.35';
+        const localize=()=>{const en=doc.documentElement.lang==='en';
+          button.textContent=en?'Ads and privacy':'Реклама и конфиденциальность';
+          about.textContent=en?'About: Made with Yandex Mobile Ads SDK':'О программе: Создано с использованием Yandex Mobile Ads SDK';};
+        localize();button.addEventListener('click',()=>adProvider.openPrivacy(doc.documentElement.lang));panel.append(button,about);
+        privacyObserver=new windowObject.MutationObserver(localize);privacyObserver.observe(doc.documentElement,{attributes:true,attributeFilter:['lang']});}
+    }
     if (typeof install === 'function') {
       stopAds = install({ host, async showFullscreen() {
         // The authored hook only runs on real forward actions at approved episode/break boundaries.
         // NoAds never pauses, blocks, or shows a placeholder over the story.
         return gateway.show({ eligible: Boolean(!doc.hidden && foreground && !root?.inert && host.getStatus() === 'RUNNING') });
       } });
-      status.dataset.interstitialStatus = adProvider ? 'demo-ads-provider' : 'no-ads-ready';
+      status.dataset.interstitialStatus = adProvider?.openPrivacy?'production-ads-provider':adProvider?'demo-ads-provider':'no-ads-ready';
     } else {
       status.dataset.interstitialStatus = 'no-author-boundaries';
     }
@@ -170,7 +181,7 @@ export function installRuStoreNarrative({ startNarrative, authoredStory, windowO
 
 // Explicitly enabled only by a separate .adsdemo Android build. Native sends a
 // one-command MessagePort to the exact local HTTPS origin; no generic JS bridge.
-export function createNativeDemoAdProvider(windowObject = globalThis.window) {
+function createNativeAdProvider(windowObject,production){
   let port=null, ready=false, serial=0, pending=null;
   function settle(shown) {
     if(!pending)return;
@@ -185,13 +196,14 @@ export function createNativeDemoAdProvider(windowObject = globalThis.window) {
     else if(pending && data==='result:'+pending.id+':0')settle(false);
   }
   function connect(event) {
-    if(event.data!=='LUDORY_ADS_DEMO_PORT_V1' || event.ports?.length!==1)return;
+    if(event.data!==(production?'LUDORY_ADS_PRODUCTION_PORT_V1':'LUDORY_ADS_DEMO_PORT_V1') || event.ports?.length!==1)return;
     settle(false);port?.close();
     port=event.ports[0];ready=false;
     port.onmessage=message;port.start?.();
   }
   windowObject.addEventListener('message',connect);
   return Object.freeze({
+    ...(production?{openPrivacy(locale){try{port?.postMessage(locale==='en'?'privacy:en':'privacy:ru')}catch{}}}:{}),
     canShow:()=>Boolean(port&&ready&&!pending),
     async show() {
       if(!port||!ready||pending)return {shown:false};
@@ -207,3 +219,5 @@ export function createNativeDemoAdProvider(windowObject = globalThis.window) {
     dispose(){windowObject.removeEventListener('message',connect);settle(false);port?.close();port=null;ready=false;}
   });
 }
+export function createNativeDemoAdProvider(windowObject=globalThis.window){return createNativeAdProvider(windowObject,false);}
+export function createNativeProductionAdProvider(windowObject=globalThis.window){return createNativeAdProvider(windowObject,true);}

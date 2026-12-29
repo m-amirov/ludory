@@ -257,6 +257,18 @@ export function demoActivity(source) {
   replace('protected void onDestroy(){if(web!=null)','protected void onDestroy(){if(demoAds!=null){demoAds.dispose();demoAds=null;}if(web!=null)');
   return source;
 }
+export function validateProductionAdConfig(config,{applicationId,archiveSha256}={}) {
+  if(!config||config.schemaVersion!==1||config.applicationId!==applicationId||
+     config.sourceArchiveSha256!==archiveSha256||config.provider!=='yandex-mobile-ads'||
+     !/^R-M-[1-9][0-9]{0,13}-[1-9][0-9]{0,9}$/.test(config.interstitialUnitId??'')||
+     config.nonPersonalized!==true||!Number.isInteger(config.ageRating)||![12,16,18].includes(config.ageRating)||
+     config.adContentAgeRating!==config.ageRating||typeof config.privacyPolicyUrl!=='string')throw new Error('Production ad config requires a bound, approved RSYA block and policy');
+  let url;
+  try{url=new URL(config.privacyPolicyUrl);}catch{throw new Error('Production privacy policy URL invalid');}
+  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||!url.hostname.includes('.')||
+     /^(localhost|127\.|0\.|192\.168\.|10\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(url.hostname))throw new Error('Production privacy policy requires public HTTPS');
+  return Object.freeze({...config,privacyPolicyUrl:url.href});
+}
 function demoManifest(source) {
   return source.replace('xmlns:android="http://schemas.android.com/apk/res/android">','xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">\n  <uses-permission android:name="android.permission.INTERNET"/>\n  <uses-permission android:name="com.google.android.gms.permission.AD_ID" tools:node="remove"/>\n  <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove"/>\n  <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove"/>')
     .replace('android:supportsRtl="true">','android:supportsRtl="true">\n    <meta-data android:name="com.yandex.mobile.ads.AUTOMATIC_SDK_INITIALIZATION" android:value="false"/>');
@@ -267,6 +279,7 @@ function demoManifest(source) {
 export async function exportRustoreCandidate(options={}) {
   const {archive:archivePath,receipt:receiptPath,applicationId,versionCode,versionName,
     icon,apply=false,quality=92,adsDemo=false}=options;
+  if(adsDemo&&options.adsConfig!==undefined)throw new Error('Demo and production ads are mutually exclusive');
   if(adsDemo===true&&!applicationId?.endsWith('.adsdemo'))throw new Error('Demo app ID must end with .adsdemo');
   if(!adsDemo&&applicationId?.endsWith('.adsdemo'))throw new Error('Demo app ID is reserved');
   validateOptions({applicationId,versionCode,versionName});
@@ -279,6 +292,9 @@ export async function exportRustoreCandidate(options={}) {
   const archive=inspectCandidateForQaStaging(archivePath,'yandex-games');
   const receipt=JSON.parse(readRegularBytes(receiptPath,4*1024*1024));
   if (receipt.sha256!==archive.sha256 || !sameInventory(archive.files,receipt.files)) throw new Error('RuStore archive differs from build receipt inventory');
+  const adConfigBytes=options.adsConfig===undefined?null:readRegularBytes(options.adsConfig,64*1024);
+  const production=adConfigBytes?validateProductionAdConfig(JSON.parse(adConfigBytes),{applicationId,archiveSha256:archive.sha256}):null;
+  const sdkAds=Boolean(adsDemo||production);
   const manifest=JSON.parse(archive.fileContents.get('ludory.project.json').toString('utf8'));
   const html=deriveHtml(archive.fileContents.get('index.html'));
   let journalNotes=[];
@@ -294,14 +310,16 @@ export async function exportRustoreCandidate(options={}) {
   const portraitMap=Object.fromEntries([...portraits].map(([desktop,row])=>[path.basename(desktop),path.basename(row.portrait)]));
   let js=deriveRuStoreBundle(archive.fileContents.get('src/main.js').toString('utf8'),portraitMap,journalNotes);
   if(adsDemo)js=js.replace('import { installRuStoreNarrative }','import { installRuStoreNarrative, createNativeDemoAdProvider }').replace('authoredStory: story_exports }','authoredStory: story_exports, adProvider: createNativeDemoAdProvider(window) }');
+  if(production)js=js.replace('import { installRuStoreNarrative }','import { installRuStoreNarrative, createNativeProductionAdProvider }').replace('authoredStory: story_exports }','authoredStory: story_exports, adProvider: createNativeProductionAdProvider(window) }');
   const upgrades=await sourceUpgrades({...options,archive,quality});
   const reused=await checkedReuse({...options,archive,upgrades,quality});
   if (icon!==undefined && (!archive.fileContents.has(icon) || !/\.(?:png|webp|jpe?g)$/.test(icon))) throw new Error('Approved icon asset absent from candidate');
   const report={schemaVersion:1,target:'rustore',status:'READY',output,sourceArchiveSha256:archive.sha256,projectId:manifest.id,
     applicationId,versionCode,versionName:versionName??manifest.version,sourceMemberCount:archive.files.length,
-    highQualityOriginals:upgrades.size,reusedHighQuality:reused.size,quality:upgrades.size?quality:null,ads:adsDemo?'YANDEX_DEMO_ONLY':'NO_ADS',releaseReady:false,publicationAllowed:false,
+    highQualityOriginals:upgrades.size,reusedHighQuality:reused.size,quality:upgrades.size?quality:null,ads:adsDemo?'YANDEX_DEMO_ONLY':production?'YANDEX_PRODUCTION_CONFIGURED':'NO_ADS',releaseReady:false,publicationAllowed:false,
     portraitOverrides:[...portraits].map(([desktop,row])=>({desktop,path:row.portrait,sourceSha256:row.sourceSha256,width:row.width,height:row.height,size:row.bytes.length,sha256:sha(row.bytes)})),
     journal:{notes:journalNotes.length,sourceSha256:journalSourceSha256},
+    adConfigSha256:adConfigBytes?sha(adConfigBytes):null,
     androidDeviceQa:'NOT_RUN',writes:[]};
   if (!apply) return report;
   fs.mkdirSync(output); // Exclusive; never overwrite existing project.
@@ -337,21 +355,29 @@ export async function exportRustoreCandidate(options={}) {
   write(output,web+'src/rustore-runtime.mjs',fs.readFileSync(path.join(HERE,'rustore-runtime.mjs')),inventory);
   for(const name of ['settings.gradle','build.gradle','gradle.properties','app/src/main/java/org/ludory/rustore/MainActivity.java']) {
     let contents=rootTemplate(name);
-    if(adsDemo&&name==='settings.gradle') contents=contents.replace('repositories { google(); mavenCentral() }', 'repositories { google(); mavenCentral(); maven { url = uri("https://ads.maven.yandex.net/"); content { includeGroup("com.yandex.android"); includeGroupAndSubgroups("com.yandex.ads") } } }');
-    if(adsDemo&&name.endsWith('MainActivity.java'))contents=demoActivity(contents);
+    if(sdkAds&&name==='settings.gradle') contents=contents.replace('repositories { google(); mavenCentral() }', 'repositories { google(); mavenCentral(); maven { url = uri("https://ads.maven.yandex.net/"); content { includeGroup("com.yandex.android"); includeGroupAndSubgroups("com.yandex.ads") } } }');
+    if(sdkAds&&name.endsWith('MainActivity.java')){contents=demoActivity(contents);if(production)contents=contents.replaceAll('DemoAdsController','ProductionAdsController').replaceAll('demoAds','productionAds');}
     write(output,name,contents,inventory);
   }
   const gradle=rootTemplate('app/build.gradle')
     .replace('@APPLICATION_ID@',applicationId).replace('@VERSION_CODE@',String(versionCode)).replace('@VERSION_NAME@',report.versionName);
-  write(output,'app/build.gradle',gradle+(adsDemo?'\n// Demo is never produced in a release variant.\nandroidComponents { beforeVariants(selector().withBuildType("release")) { variant -> variant.enable = false } }\ndependencies { implementation "com.yandex.android:mobileads:8.8.1" }\n':''),inventory);
+  write(output,'app/build.gradle',gradle+(adsDemo?'\n// Demo is never produced in a release variant.\nandroidComponents { beforeVariants(selector().withBuildType("release")) { variant -> variant.enable = false } }\ndependencies { implementation "com.yandex.android:mobileads:8.8.1" }\n':production?'\n// Production ad credentials never enter a debug variant.\nandroidComponents { beforeVariants(selector().withBuildType("debug")) { variant -> variant.enable = false } }\ndependencies { implementation "com.yandex.android:mobileads:8.8.1" }\n':''),inventory);
   const hasIcon=icon!==undefined;
   const title=(manifest.title.ru??manifest.title.en??Object.values(manifest.title)[0])+(adsDemo?' [DEMO]':'');
   let androidManifest=rootTemplate('app/src/main/AndroidManifest.xml')
         .replace('@APP_LABEL@',xml(title)).replace('@ICON@',hasIcon?' android:icon="@drawable/ludory_icon"':'');
+  if(sdkAds)androidManifest=demoManifest(androidManifest);
+  if(production)androidManifest=androidManifest.replace('<!-- No Internet permission, ad SDK, personal-data permission, deep link or dynamic content. -->',
+    '<uses-permission android:name="com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE" tools:node="remove"/>\n  <!-- Offline game; optional advertising network access only after opt-in. -->');
   if(adsDemo){
-    androidManifest=demoManifest(androidManifest);
     write(output,'app/src/main/java/org/ludory/rustore/DemoAdsController.java',rootTemplate('../android-demo/DemoAdsController.java'),inventory);
   }
+  if(production)write(output,'app/src/main/java/org/ludory/rustore/ProductionAdsController.java',
+    rootTemplate('../android-production/ProductionAdsController.java')
+      .replace('@AD_UNIT@',JSON.stringify(production.interstitialUnitId))
+      .replace('@PRIVACY_URL@',JSON.stringify(production.privacyPolicyUrl)),inventory);
+  if(production)write(output,'app/src/main/assets/YANDEX-MOBILE-ADS-NOTICE.txt',
+    'Создано с использованием Yandex Mobile Ads SDK\nMade with Yandex Mobile Ads SDK\nhttps://yandex.ru/legal/mobileads_sdk_agreement/ru\n',inventory);
   write(output,'app/src/main/AndroidManifest.xml',androidManifest,inventory);
   if (hasIcon) {
     const image=await sharp(archive.fileContents.get(icon),{failOn:'error'}).resize(192,192,{fit:'contain',background:'#142432'}).png().toBuffer();

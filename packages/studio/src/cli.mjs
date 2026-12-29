@@ -52,7 +52,7 @@ const usage = `Ludory Studio ${studioVersion} — native game-development workfl
   ludory quality check --project <new-studio-game> [--tier <quick|deep>] [--apply] [--json]
   ludory quality status --project <new-studio-game> [--json]
   ludory quality evidence --project <new-studio-game> [--run <quality-id|latest>] [--json]
-  ludory export rustore --archive <narrative-yandex.zip> --receipt <build-receipt.json> --output <new-directory> --application-id <android-id> --version-code <number> [--version-name <name>] [--icon <archive-image>] [--paired-receipt <json> --source-dir <directory> --quality <80..100> --reuse-hq <prior-directory>] [--portrait-manifest <approved-local-json>] [--journal-manifest <approved-local-json>] [--ads-demo] [--apply] [--json]
+  ludory export rustore --archive <narrative-yandex.zip> --receipt <build-receipt.json> --output <new-directory> --application-id <android-id> --version-code <number> [--version-name <name>] [--icon <archive-image>] [--paired-receipt <json> --source-dir <directory> --quality <80..100> --reuse-hq <prior-directory>] [--portrait-manifest <approved-local-json>] [--journal-manifest <approved-local-json>] [--ads-demo|--ads-config <approved-local-json>] [--apply] [--json]
   ludory release check --archive <candidate.zip> --receipt <build-receipt.json> --sdk-evidence <yandex-c5-contract.json> --rights <rights.json> [--json]
   ludory release plan --archive <candidate.zip> --receipt <build-receipt.json> --sdk-evidence <yandex-c5-contract.json> --rights <rights.json> [--field-evidence <self-report.json>] [--json]
   ludory release vk-check --archive <vk-candidate.zip> --receipt <vk-build-receipt.json> [--json]
@@ -140,7 +140,7 @@ do not run it against frozen existing games. CEOS history import is not planned.
 function argumentsFor(command, argv) {
   const common = new Set(['--project', '--json']);
   const workflowCommon = [...common];
-  const allowed = command === 'rustore-export' ? new Set(['--archive','--receipt','--output','--application-id','--version-code','--version-name','--icon','--paired-receipt','--source-dir','--quality','--reuse-hq','--portrait-manifest','--journal-manifest','--ads-demo','--apply','--json'])
+  const allowed = command === 'rustore-export' ? new Set(['--archive','--receipt','--output','--application-id','--version-code','--version-name','--icon','--paired-receipt','--source-dir','--quality','--reuse-hq','--portrait-manifest','--journal-manifest','--ads-demo','--ads-config','--apply','--json'])
     : command === 'preview' ? new Set([...common, '--target', '--lan', '--port'])
     : command === 'qa-simulate'
     ? new Set(['--target', '--archive', '--receipt', '--sdk-evidence', '--rights', '--metadata', '--promo-root', '--json'])
@@ -670,7 +670,7 @@ export function runCli(argv, { out = text => process.stdout.write(text), err = t
         applicationId:flags.get('--application-id'), versionCode:Number(flags.get('--version-code')),
         versionName:flags.get('--version-name'), icon:flags.get('--icon'),
         pairedReceipt:flags.get('--paired-receipt'), sourceDirectory:flags.get('--source-dir'), reuseDirectory:flags.get('--reuse-hq'), portraitManifest:flags.get('--portrait-manifest'), journalManifest:flags.get('--journal-manifest'),
-        quality:flags.has('--quality') ? Number(flags.get('--quality')) : 92, apply:flags.has('--apply'), adsDemo:flags.has('--ads-demo'),
+        quality:flags.has('--quality') ? Number(flags.get('--quality')) : 92, apply:flags.has('--apply'), adsDemo:flags.has('--ads-demo'), adsConfig:flags.get('--ads-config'),
       }).then(result => {
         out(flags.has('--json') ? JSON.stringify(result,null,2)+'\n' : result.status+' | '+result.output+' | '+result.ads+'; Android device QA NOT_RUN\n');
         return 0;
