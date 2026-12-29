@@ -29,7 +29,6 @@ final class ProductionAdsController {
     private final WebView web;
     private final SharedPreferences preferences;
     private final long started=SystemClock.elapsedRealtime();
-    private final ProductionAdFrequency frequency;
     private boolean foreground,allowed,initialized,initializing,disposed,loading,showing;
     private long loadGeneration=0,lastFailure=-1;
     private InterstitialAdLoader loader;
@@ -41,7 +40,6 @@ final class ProductionAdsController {
         this.activity=activity;this.web=web;
         preferences=activity.getSharedPreferences("ludory_ad_privacy_v1",Activity.MODE_PRIVATE);
         allowed=preferences.getBoolean("allowed",false);
-        frequency=new ProductionAdFrequency(preferences.getLong("ad_attempt_older",0),preferences.getLong("ad_attempt_newer",0));
         if(!preferences.contains("allowed"))openPrivacy(Locale.getDefault().getLanguage().equals("ru"));
     }
     private void openPrivacy(boolean ru) {
@@ -146,6 +144,7 @@ final class ProductionAdsController {
     private void show(String id,WebMessagePort reply) {
         long time=SystemClock.elapsedRealtime();
         final long wall=System.currentTimeMillis();
+        final ProductionAdFrequency frequency=new ProductionAdFrequency(preferences.getLong("ad_attempt_older",0),preferences.getLong("ad_attempt_newer",0));
         if(!foreground||disposed||showing||loaded==null||activity.isFinishing()||
             !allowed||time-started<COOLDOWN||!frequency.eligible(wall)){
             send(reply,"result:"+id+":0");ready();return;
