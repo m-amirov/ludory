@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'org.ludory.rustore'
+    compileSdk 36
+    defaultConfig {
+        applicationId '@APPLICATION_ID@'
+        minSdk 26
+        targetSdk 36
+        versionCode @VERSION_CODE@
+        versionName '@VERSION_NAME@'
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    androidResources { noCompress += ['mp3', 'ogg', 'wav', 'webp', 'png'] }
+}

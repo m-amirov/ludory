@@ -21,6 +21,7 @@
   "license": "UNLICENSED",
   "exports": {
     "./qa-capture": "./src/qa-capture.mjs",
-    "./narrative-platform-export": "./src/narrative-platform-export.mjs"
+    "./narrative-platform-export": "./src/narrative-platform-export.mjs",
+    "./rustore-export": "./src/rustore-export.mjs"
   }
 }
