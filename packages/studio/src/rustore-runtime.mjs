@@ -6,6 +6,7 @@ export function createAdGateway({ provider = null, now = Date.now, acquirePause 
   return Object.freeze({
     async show({ eligible } = {}) {
       if (!provider) return { shown: false, reason: 'NO_ADS' };
+      if (typeof provider.canShow === 'function' && !provider.canShow()) return { shown:false, reason:'NO_FILL' };
       const time = now();
       attempts = attempts.filter(n => n > time - 900000);
       if (eligible !== true || active || !Number.isFinite(time) || time - started < 300000 ||
@@ -129,7 +130,7 @@ export function installRuStoreNarrative({ startNarrative, authoredStory, windowO
       attach(runtimeHost) { host = runtimeHost; lifecycle = wireLifecycle(host); },
       async ready() {},
       async dispose() {
-        stopAds?.(); languageObserver?.disconnect();
+        stopAds?.(); languageObserver?.disconnect(); adProvider?.dispose?.();
         doc.removeEventListener('visibilitychange', visibility);
         for (const type of ['click','pointerdown','pointerup','keydown']) doc.removeEventListener(type,inactiveInput,true);
       },
@@ -144,7 +145,7 @@ export function installRuStoreNarrative({ startNarrative, authoredStory, windowO
         // NoAds never pauses, blocks, or shows a placeholder over the story.
         return gateway.show({ eligible: Boolean(!doc.hidden && foreground && !root?.inert && host.getStatus() === 'RUNNING') });
       } });
-      status.dataset.interstitialStatus = 'no-ads-ready';
+      status.dataset.interstitialStatus = adProvider ? 'demo-ads-provider' : 'no-ads-ready';
     } else {
       status.dataset.interstitialStatus = 'no-author-boundaries';
     }
@@ -155,5 +156,45 @@ export function installRuStoreNarrative({ startNarrative, authoredStory, windowO
     status.dataset.errorCode = error.code ?? 'ERROR';
     status.textContent = error.message;
     throw error;
+  });
+}
+
+// Explicitly enabled only by a separate .adsdemo Android build. Native sends a
+// one-command MessagePort to the exact local HTTPS origin; no generic JS bridge.
+export function createNativeDemoAdProvider(windowObject = globalThis.window) {
+  let port=null, ready=false, serial=0, pending=null;
+  function settle(shown) {
+    if(!pending)return;
+    const p=pending;pending=null;
+    windowObject.clearTimeout(p.timer);p.resolve({shown});
+  }
+  function message(event) {
+    const data=String(event.data);
+    if(data==='ready:1')ready=true;
+    else if(data==='ready:0')ready=false;
+    else if(pending && data==='result:'+pending.id+':1')settle(true);
+    else if(pending && data==='result:'+pending.id+':0')settle(false);
+  }
+  function connect(event) {
+    if(event.data!=='LUDORY_ADS_DEMO_PORT_V1' || event.ports?.length!==1)return;
+    settle(false);port?.close();
+    port=event.ports[0];ready=false;
+    port.onmessage=message;port.start?.();
+  }
+  windowObject.addEventListener('message',connect);
+  return Object.freeze({
+    canShow:()=>Boolean(port&&ready&&!pending),
+    async show() {
+      if(!port||!ready||pending)return {shown:false};
+      ready=false;
+      return new Promise(resolve=>{
+        const id=String(++serial);
+        // Covers a lost native channel. If a full-screen ad backgrounds the
+        // Activity, the independent lifecycle lock still prevents gameplay.
+        pending={id,resolve,timer:windowObject.setTimeout(()=>settle(false),120000)};
+        try{port.postMessage('show:'+id)}catch{settle(false)}
+      });
+    },
+    dispose(){windowObject.removeEventListener('message',connect);settle(false);port?.close();port=null;ready=false;}
   });
 }

@@ -52,7 +52,7 @@ const usage = `Ludory Studio ${studioVersion} — native game-development workfl
   ludory quality check --project <new-studio-game> [--tier <quick|deep>] [--apply] [--json]
   ludory quality status --project <new-studio-game> [--json]
   ludory quality evidence --project <new-studio-game> [--run <quality-id|latest>] [--json]
-  ludory export rustore --archive <narrative-yandex.zip> --receipt <build-receipt.json> --output <new-directory> --application-id <android-id> --version-code <number> [--version-name <name>] [--icon <archive-image>] [--paired-receipt <json> --source-dir <directory> --quality <80..100> --reuse-hq <prior-directory>] [--apply] [--json]
+  ludory export rustore --archive <narrative-yandex.zip> --receipt <build-receipt.json> --output <new-directory> --application-id <android-id> --version-code <number> [--version-name <name>] [--icon <archive-image>] [--paired-receipt <json> --source-dir <directory> --quality <80..100> --reuse-hq <prior-directory>] [--ads-demo] [--apply] [--json]
   ludory release check --archive <candidate.zip> --receipt <build-receipt.json> --sdk-evidence <yandex-c5-contract.json> --rights <rights.json> [--json]
   ludory release plan --archive <candidate.zip> --receipt <build-receipt.json> --sdk-evidence <yandex-c5-contract.json> --rights <rights.json> [--field-evidence <self-report.json>] [--json]
   ludory release vk-check --archive <vk-candidate.zip> --receipt <vk-build-receipt.json> [--json]
@@ -140,7 +140,7 @@ do not run it against frozen existing games. CEOS history import is not planned.
 function argumentsFor(command, argv) {
   const common = new Set(['--project', '--json']);
   const workflowCommon = [...common];
-  const allowed = command === 'rustore-export' ? new Set(['--archive','--receipt','--output','--application-id','--version-code','--version-name','--icon','--paired-receipt','--source-dir','--quality','--reuse-hq','--apply','--json'])
+  const allowed = command === 'rustore-export' ? new Set(['--archive','--receipt','--output','--application-id','--version-code','--version-name','--icon','--paired-receipt','--source-dir','--quality','--reuse-hq','--ads-demo','--apply','--json'])
     : command === 'preview' ? new Set([...common, '--target', '--lan', '--port'])
     : command === 'qa-simulate'
     ? new Set(['--target', '--archive', '--receipt', '--sdk-evidence', '--rights', '--metadata', '--promo-root', '--json'])
@@ -208,7 +208,7 @@ function argumentsFor(command, argv) {
     const key = argv[i];
     if (!allowed.has(key)) throw new Error(`Unknown option: ${key}`);
     if (flags.has(key)) throw new Error(`Duplicate option: ${key}`);
-    if (key === '--apply' || key === '--json' || key === '--lan' || key === '--trusted' || key === '--repair' || key === '--confirm-no-executor' || key === '--confirm-reviewer-stopped' || key === '--context-reviewed') {
+    if (key === '--ads-demo' || key === '--apply' || key === '--json' || key === '--lan' || key === '--trusted' || key === '--repair' || key === '--confirm-no-executor' || key === '--confirm-reviewer-stopped' || key === '--context-reviewed') {
       flags.set(key, true);
       continue;
     }
@@ -670,9 +670,9 @@ export function runCli(argv, { out = text => process.stdout.write(text), err = t
         applicationId:flags.get('--application-id'), versionCode:Number(flags.get('--version-code')),
         versionName:flags.get('--version-name'), icon:flags.get('--icon'),
         pairedReceipt:flags.get('--paired-receipt'), sourceDirectory:flags.get('--source-dir'), reuseDirectory:flags.get('--reuse-hq'),
-        quality:flags.has('--quality') ? Number(flags.get('--quality')) : 92, apply:flags.has('--apply'),
+        quality:flags.has('--quality') ? Number(flags.get('--quality')) : 92, apply:flags.has('--apply'), adsDemo:flags.has('--ads-demo'),
       }).then(result => {
-        out(flags.has('--json') ? JSON.stringify(result,null,2)+'\n' : result.status+' | '+result.output+' | NO_ADS; Android device QA NOT_RUN\n');
+        out(flags.has('--json') ? JSON.stringify(result,null,2)+'\n' : result.status+' | '+result.output+' | '+result.ads+'; Android device QA NOT_RUN\n');
         return 0;
       }).catch(error => {
         const failed={status:'BLOCKED',target:'rustore',reason:error.message,releaseReady:false,publicationAllowed:false};

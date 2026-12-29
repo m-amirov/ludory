@@ -36,3 +36,13 @@ The generated `app/build/outputs/apk/debug/app-debug.apk` is a development APK. 
 - Every output file and HQ derivative is recorded in `rustore.export.json`. This is evidence of local conversion only. Real Android installation, gameplay, accessibility, device rotation, audio and offline tests, production signing, rights/metadata, network/privacy declarations and actual RuStore moderation remain separate gates.
 
 References: [Android in-app content](https://developer.android.com/develop/ui/views/layout/webapps/load-local-content), [Android WebView security](https://developer.android.com/privacy-and-security/risks/webview-unsafe-file-inclusion), [RuStore moderation pitfalls](https://www.rustore.ru/developer/blog/chastye-oshibki-pri-podache-prilozheniya-na-moderaciyu-v-rustore).
+
+## Optional separate advertising demo (never a production release)
+
+The default remains NO_ADS. To generate an isolated SDK verification build, use **an application ID ending in .adsdemo** and add `--ads-demo` to the same export command (new output directory). The app label has [DEMO], and release variants are disabled. The demo uses only `demo-interstitial-yandex` with pinned [Android Yandex Mobile Ads SDK 8.8.1](https://ads.yandex.com/helpcenter/ru/dev/android/quick-start). It cannot accept a production ad ID.
+
+The native controller asks the tester before any SDK initialization or demo requests. A decline leaves the game playable; no ad identifier/location permission and no personalized consent are granted. A permitted demo enables only the test SDK; it preloads an ad, uses a scoped local-origin WebMessagePort (no generic native JavaScript interface), and refuses a request without a loaded ad or foreground Activity. The authored boundary hook and both JavaScript and native cooldown/caps remain in force. No-fill or failure does not retry in a loading failure callback and never fabricates a shown ad; a successful show is recognized only by the SDK callback.
+
+Demo dependency resolution requires network access to Maven repositories; the actual device SDK logs, programmatic consent, background/fullscreen dismissal and offline no-fill behavior must be checked on a physical Android before using this adapter. Ads are never monetized in this demo. Production SDK integration, current legal/privacy/age requirements, actual account/ad unit IDs, RuStore declarations, store approval and RSYA moderation are separate gates.
+
+References: [interstitial integration](https://ads.yandex.com/helpcenter/ru/dev/android/interstitial), [SDK demo blocks](https://ads.yandex.com/helpcenter/ru/dev/android/demo-blocks), [privacy](https://ads.yandex.com/helpcenter/ru/dev/android/gdpr).
