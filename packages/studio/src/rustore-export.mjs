@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import sharp from 'sharp';
 import { parse, parseFragment, serialize } from 'parse5';
 import { transformSync } from 'esbuild';
+import { validateJournalNotes } from './rustore-journal.mjs';
 import { canonicalPhysicalDirectory } from '@ludory/core';
 import { inspectCandidateForQaStaging, readRegularBytes, safeArchiveName } from '../../release/src/archive.mjs';
 
@@ -14,7 +15,7 @@ const template = path.join(HERE, '../rustore/android');
 const marker = '// src/f5b2-platform-entry.js';
 const sdkImport = /^import \{ ([\w, ]+) \} from ["']\.\.\/assets\/ludory-yandex\.js["'];\s*$/m;
 
-export function deriveRuStoreBundle(source, portraitMap = {}) {
+export function deriveRuStoreBundle(source, portraitMap = {}, journalNotes = []) {
   const markerIndex = source.lastIndexOf(marker);
   if (markerIndex <= 0 || !source.slice(markerIndex).includes('startNarrative(') ||
       !source.slice(markerIndex).includes('createYandexConnector')) throw new Error('RuStore compiler contract not recognized');
@@ -72,6 +73,16 @@ export function deriveRuStoreBundle(source, portraitMap = {}) {
     // Keep the responsive desktop hint for Android-added art.
     patch('sourceFile === hintedDesktop || sourceFile === hintedSource?.portrait','sourceFile === hintedDesktop || sourceFile === hintedSource?.portrait || sourceFile === RU_STORE_PORTRAITS[hintedDesktop]');
   } else if(Object.keys(portraitMap).length) throw new Error('RuStore portrait override requires recognized responsive shell');
+  if(journalNotes.length){
+    validateJournalNotes(journalNotes);
+    const from=prefix.indexOf('  function je(E) {');
+    const end=prefix.indexOf('\n  function H(',from);
+    if(from<0||end<=from)throw new Error('RuStore author journal renderer contract not recognized');
+    const section=prefix.slice(from,end);
+    const marker='    let p = false;';
+    if(section.split(marker).length!==2||!section.includes('v.state.narrative')||!section.includes('ludory-narrative__journal'))throw new Error('RuStore journal hook ambiguous');
+    prefix=prefix.slice(0,from)+section.replace(marker,'    let p = renderAndroidJournal(T,v.state.narrative,t2,RU_STORE_JOURNAL);')+prefix.slice(end);
+  }
   if (!/\bfunction startNarrative\s*\(/.test(prefix) || !/\bstory_exports\b/.test(prefix) ||
       /\b(?:YaGames|createYandex\w*|GameplayAPI|LoadingAPI)\b|ludory-yandex\.js|\/sdk\.js/.test(prefix)) {
     throw new Error('RuStore residual platform SDK or authored launcher contract');
@@ -85,6 +96,8 @@ export function deriveRuStoreBundle(source, portraitMap = {}) {
   return prefix + '\nimport { installRuStoreNarrative } from "./rustore-runtime.mjs";\n' +
     'import { stageUrl, takeWarmStageImage, warmNearbyStage, createAndroidStageContinuity, adaptiveReaderLimit } from "./rustore-media.mjs";\n' +
     'const RU_STORE_PORTRAITS = '+JSON.stringify(portraitMap)+';\n' +
+    'import { compileJournalNotes, renderAndroidJournal } from "./rustore-journal.mjs";\n' +
+    'const RU_STORE_JOURNAL = compileJournalNotes(story_exports.graphData, '+JSON.stringify(journalNotes)+');\n' +
     'void installRuStoreNarrative({ startNarrative, authoredStory: story_exports }).catch(() => {});\n';
 }
 
@@ -242,9 +255,18 @@ export async function exportRustoreCandidate(options={}) {
   if (receipt.sha256!==archive.sha256 || !sameInventory(archive.files,receipt.files)) throw new Error('RuStore archive differs from build receipt inventory');
   const manifest=JSON.parse(archive.fileContents.get('ludory.project.json').toString('utf8'));
   const html=deriveHtml(archive.fileContents.get('index.html'));
+  let journalNotes=[];
+  let journalSourceSha256=null;
+  if(options.journalManifest!==undefined){
+    const data=readRegularBytes(options.journalManifest,1024*1024);
+    const manifest=JSON.parse(data);
+    if(manifest.schemaVersion!==1||manifest.sourceArchiveSha256!==archive.sha256)throw new Error('RuStore journal manifest not bound to authored archive');
+    journalNotes=validateJournalNotes(manifest.notes);
+    journalSourceSha256=sha(data);
+  }
   const portraits=await readPortraitOverrides(options.portraitManifest,archive);
   const portraitMap=Object.fromEntries([...portraits].map(([desktop,row])=>[path.basename(desktop),path.basename(row.portrait)]));
-  const js=deriveRuStoreBundle(archive.fileContents.get('src/main.js').toString('utf8'),portraitMap);
+  const js=deriveRuStoreBundle(archive.fileContents.get('src/main.js').toString('utf8'),portraitMap,journalNotes);
   const upgrades=await sourceUpgrades({...options,archive,quality});
   const reused=await checkedReuse({...options,archive,upgrades,quality});
   if (icon!==undefined && (!archive.fileContents.has(icon) || !/\.(?:png|webp|jpe?g)$/.test(icon))) throw new Error('Approved icon asset absent from candidate');
@@ -252,6 +274,7 @@ export async function exportRustoreCandidate(options={}) {
     applicationId,versionCode,versionName:versionName??manifest.version,sourceMemberCount:archive.files.length,
     highQualityOriginals:upgrades.size,reusedHighQuality:reused.size,quality:upgrades.size?quality:null,ads:'NO_ADS',releaseReady:false,publicationAllowed:false,
     portraitOverrides:[...portraits].map(([desktop,row])=>({desktop,path:row.portrait,sourceSha256:row.sourceSha256,width:row.width,height:row.height,size:row.bytes.length,sha256:sha(row.bytes)})),
+    journal:{notes:journalNotes.length,sourceSha256:journalSourceSha256},
     androidDeviceQa:'NOT_RUN',writes:[]};
   if (!apply) return report;
   fs.mkdirSync(output); // Exclusive; never overwrite existing project.
@@ -282,6 +305,7 @@ export async function exportRustoreCandidate(options={}) {
     write(output,web+entry.path,bytes,inventory);
   }
   for(const row of portraits.values())write(output,web+row.portrait,row.bytes,inventory);
+  write(output,web+'src/rustore-journal.mjs',fs.readFileSync(path.join(HERE,'rustore-journal.mjs')),inventory);
   write(output,web+'src/rustore-media.mjs',fs.readFileSync(path.join(HERE,'rustore-media.mjs')),inventory);
   write(output,web+'src/rustore-runtime.mjs',fs.readFileSync(path.join(HERE,'rustore-runtime.mjs')),inventory);
   for(const name of ['settings.gradle','build.gradle','gradle.properties','app/src/main/java/org/ludory/rustore/MainActivity.java']) {
