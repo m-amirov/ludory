@@ -174,3 +174,17 @@ test('portrait override rejects mismatched hashes, small images and unrecognized
   await assert.rejects(exportRustoreCandidate({...cfg,portraitManifest:filename,apply:true}),/recognized responsive shell/);
   assert.equal(fs.existsSync(cfg.output),false);
 });
+
+
+test('journal manifest is exact-archive-bound and only recognized native journal shell can accept notes', async t=>{
+  const cfg=fixture(t);
+  const filename=path.join(cfg.root,'journal.json');
+  const note={id:'begin',triggers:[{beatId:'first'}],title:{ru:'Начало',en:'Start'},text:{ru:'Запись',en:'Note'}};
+  const item={schemaVersion:1,sourceArchiveSha256:'0'.repeat(64),notes:[note]};
+  fs.writeFileSync(filename,JSON.stringify(item));
+  await assert.rejects(exportRustoreCandidate({...cfg,journalManifest:filename,apply:true}),/not bound to authored archive/);
+  item.sourceArchiveSha256=sha(fs.readFileSync(cfg.archive));
+  fs.writeFileSync(filename,JSON.stringify(item));
+  await assert.rejects(exportRustoreCandidate({...cfg,journalManifest:filename,apply:true}),/journal renderer contract not recognized/);
+  assert.equal(fs.existsSync(cfg.output),false);
+});

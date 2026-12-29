@@ -107,6 +107,15 @@ export function installRuStoreNarrative({ startNarrative, authoredStory, windowO
   doc.addEventListener('dragstart', event => event.preventDefault());
   const style = doc.createElement('style');
   style.textContent = 'html,body,#game {-webkit-touch-callout:none; -webkit-user-select:none; user-select:none;} input,textarea {-webkit-user-select:auto;user-select:auto;}';
+  style.textContent += `
+    body.original-game #game .ludory-narrative__journal { background:rgba(13,25,34,.97); border:1px solid rgba(183,200,210,.32); border-radius:12px; padding:16px; }
+    body.original-game #game .rustore-travel-journal h3 { margin:0 0 5px; font-size:1.04em; font-weight:600; color:#f5eee4; }
+    body.original-game #game .rustore-journal-intro { margin:0 0 14px; font-size:.8em; color:#b9c9d2; line-height:1.4; }
+    body.original-game #game .rustore-journal-list { list-style:none; margin:0; padding:0; display:grid; gap:0; }
+    body.original-game #game .rustore-journal-list li { margin:0; padding:12px 0; border-top:1px solid rgba(183,200,210,.22); }
+    body.original-game #game .rustore-journal-list h4 { margin:0 0 4px; font-size:.93em; color:#e7d6b8; font-weight:600; }
+    body.original-game #game .rustore-journal-list p,body.original-game #game .rustore-journal-empty { margin:0; font-size:.9em; line-height:1.47; color:#f5f1ef; }
+  `;
   doc.head.append(style);
   const gateway = createAdGateway({ provider: adProvider, acquirePause: () => lifecycle?.acquirePause() ?? (() => {}) }); // NoAds baseline. An explicitly approved native provider is a separate build.
   return startNarrative({ platform: { async prepare(game) {
